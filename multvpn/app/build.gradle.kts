@@ -1,7 +1,6 @@
 plugins {
-    id("com.android.application")
-    id("org.jetbrains.kotlin.android")
-    id("com.google.devtools.build.android.androide GradlePlugin")
+    id("com.android.application") version "8.7.3"
+    id("org.jetbrains.kotlin.android") version "1.9.24"
 }
 
 android {
@@ -21,12 +20,10 @@ android {
     }
 
     composeOptions {
-        kotlinCompilerExtensionVersion = "1.5.5"
-        animateDraws = true
+        kotlinCompilerExtensionVersion = "1.5.14"
     }
 
     kotlinOptions {
-        kotlinCompilerVersion = "1.9.0"
         jvmTarget = "1.8"
     }
 
