@@ -2,16 +2,11 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"math/rand"
 	"net"
 	"net/url"
-	"os"
-	"os/signal"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -51,6 +46,9 @@ type Clone struct {
 	Resolvers  []*Resolver
 	AssignedResolvers map[int]*Resolver
 	Stats      CloneStats
+	Latency    time.Duration
+	LoadFactor float64
+	ActiveSessions int
 	Mu         sync.Mutex
 }
 
@@ -88,13 +86,16 @@ type Profile struct {
 	SSHKey    string
 	CreatedAt time.Time
 	Clones    []*Clone // clones spawned from this profile
-	Mu        sync.Mutex
+	Mu        sync.RWMutex
 }
 
 // ProfileManager manages CRUD operations on profiles
 type ProfileManager struct {
 	Profiles map[string]*Profile
 	Mu       sync.RWMutex
+	// CloneManager is the owning CloneManager (back-reference set by
+	// NewCloneManager); nil for a standalone ProfileManager.
+	CloneManager *CloneManager
 }
 
 // NewProfileManager creates a new ProfileManager
@@ -220,12 +221,14 @@ func (s LoadBalancingStrategy) String() string {
 
 // NewCloneManager creates a new CloneManager
 func NewCloneManager() *CloneManager {
-	return &CloneManager{
+	cm := &CloneManager{
 		Profiles:    NewProfileManager(),
 		Clones:      make(map[string]*Clone),
 		LBStrategy:  LBRoundRobin,
 		ResolverList: make([]*Resolver, 0),
 	}
+	cm.Profiles.CloneManager = cm
+	return cm
 }
 
 // AddResolver adds a resolver to the resolver list
@@ -329,7 +332,7 @@ func (cm *CloneManager) DeleteClone(id string) error {
 	delete(cm.Clones, id)
 
 	// Remove from profile's clone list
-	for profileID, profile := range cm.Profiles.Profiles {
+	for _, profile := range cm.Profiles.Profiles {
 		var remaining []*Clone
 		for _, c := range profile.Clones {
 			if c.ID != id {
@@ -364,7 +367,7 @@ func (cm *CloneManager) ReconcileClones() error {
 	}
 
 	// Preserve status for existing clones, reset disabled ones
-	for id, clone := range newClones {
+	for _, clone := range newClones {
 		if clone.Status == CloneDisabled {
 			clone.Status = CloneHealthy // reset on reconcile
 		}
@@ -446,12 +449,11 @@ func (ts *TrafficStats) RecordBytes(cloneID string, rx, tx uint64) {
 	ts.Mu.Lock()
 	defer ts.Mu.Unlock()
 
-	if _, ok := ts.Clones[cloneID]; !ok {
-		ts.Clones[cloneID] = CloneStats{}
-	}
-	ts.Clones[cloneID].RXBytes += rx
-	ts.Clones[cloneID].TXBytes += tx
-	ts.Clones[cloneID].TotalBytes += rx + tx
+	stats := ts.Clones[cloneID]
+	stats.RXBytes += rx
+	stats.TXBytes += tx
+	stats.TotalBytes += rx + tx
+	ts.Clones[cloneID] = stats
 	ts.Overall.RXBytes += rx
 	ts.Overall.TXBytes += tx
 	ts.Overall.TotalBytes += rx + tx
@@ -462,7 +464,9 @@ func (ts *TrafficStats) RecordPacket(cloneID string) {
 	ts.Mu.Lock()
 	defer ts.Mu.Unlock()
 
-	ts.Clones[cloneID].TotalPackets++
+	stats := ts.Clones[cloneID]
+	stats.TotalPackets++
+	ts.Clones[cloneID] = stats
 	ts.Overall.TotalPackets++
 }
 
@@ -557,6 +561,7 @@ type SOCKS5Proxy struct {
 	listener net.Listener
 	mu       sync.Mutex
 	clones   map[string]*Clone // clones serving this proxy
+	cloneManager *CloneManager
 	mu2      sync.RWMutex
 }
 
@@ -581,6 +586,7 @@ func (sp *SOCKS5Proxy) Start(cloneManager *CloneManager) error {
 	}
 
 	sp.mu2.Lock()
+	sp.cloneManager = cloneManager
 	sp.clones = cloneManager.Clones
 	sp.mu2.Unlock()
 
@@ -599,8 +605,6 @@ func (sp *SOCKS5Proxy) Stop() error {
 }
 
 func (sp *SOCKS5Proxy) acceptLoop() {
-	defer hu.cloneManager.Wg.Done()
-
 	for {
 		conn, err := sp.listener.Accept()
 		if err != nil {
@@ -718,7 +722,7 @@ func NewUDPEndpoint(localAddr, remoteAddr string, clone *Clone) *UDPEndpoint {
 func (ue *UDPEndpoint) Start() error {
 	addr := ue.LocalAddr
 	// Parse remote address
-	remote, err := url.Parse("udp://" + ue.RemoteAddr)
+	_, err := url.Parse("udp://" + ue.RemoteAddr)
 	if err != nil {
 		return fmt.Errorf("invalid remote address: %w", err)
 	}
@@ -742,8 +746,6 @@ func (ue *UDPEndpoint) Stop() {
 }
 
 func (ue *UDPEndpoint) forwardLoop() {
-	defer hu.cloneManager.Wg.Done()
-
 	buf := make([]byte, 4096)
 
 	for {
@@ -920,7 +922,7 @@ func NewContextCancellationGuard() *ContextCancellationGuard {
 
 // Add waits for a goroutine to complete before cancellation
 func (g *ContextCancellationGuard) Add() {
-	g.waitGroup.Add()
+	g.waitGroup.Add(1)
 }
 
 // Done signals that a goroutine has completed
@@ -1028,7 +1030,14 @@ func UnmarshalCloneJSON(data []byte) (*Clone, error) {
 		CreatedAt: parseTime(cloneJSON.CreatedAt),
 		Resolvers: make([]*Resolver, 0),
 		AssignedResolvers: make(map[int]*Resolver),
-		Stats:     cloneJSON.Stats,
+		Stats: CloneStats{
+			RXBytes:      cloneJSON.Stats.RXBytes,
+			TXBytes:      cloneJSON.Stats.TXBytes,
+			TotalBytes:   cloneJSON.Stats.TotalBytes,
+			RXPackets:    cloneJSON.Stats.RXPackets,
+			TXPackets:    cloneJSON.Stats.TXPackets,
+			TotalPackets: cloneJSON.Stats.TotalPackets,
+		},
 	}
 
 	return clone, nil
@@ -1153,8 +1162,11 @@ func NewProfileMerge(sourceProfiles []string, cloneCounts map[string]int) *Profi
 
 // ReconcileProfileMerge spawns clones from merged profiles according to clone counts
 func (pm *ProfileManager) ReconcileProfileMerge(m *ProfileMerge) error {
+	if pm.CloneManager == nil {
+		return fmt.Errorf("profile manager has no clone manager")
+	}
 	for _, srcID := range m.SourceProfiles {
-		profile, err := pm.GetProfile(srcID)
+		_, err := pm.GetProfile(srcID)
 		if err != nil {
 			return fmt.Errorf("source profile not found: %s", srcID)
 		}
@@ -1171,7 +1183,7 @@ func (pm *ProfileManager) ReconcileProfileMerge(m *ProfileMerge) error {
 			}
 
 			// Assign some resolvers to the new clone
-			pm.assignResolversToClone(clone)
+			pm.CloneManager.assignResolversToClone(clone)
 		}
 	}
 
@@ -1300,7 +1312,16 @@ func (p *Profile) MarshalProfile() (ProfileJSON, error) {
 func ImportState(cm *CloneManager, data ExportData) error {
 	// Import profiles
 	for _, p := range data.Profiles {
-		profile := pm.NewProfile(p.Name, p.Domain, p.PublicKey, p.SSHHost, p.SSHUser, p.SSHKey)
+		profile := &Profile{
+			ID:        p.ID,
+			Name:      p.Name,
+			Domain:    p.Domain,
+			PublicKey: p.PublicKey,
+			SSHHost:   p.SSHHost,
+			SSHUser:   p.SSHUser,
+			SSHKey:    p.SSHKey,
+			CreatedAt: parseTime(p.CreatedAt),
+		}
 		profile.ID = p.ID
 		profile.CreatedAt = parseTime(p.CreatedAt)
 
@@ -1322,7 +1343,11 @@ func ImportState(cm *CloneManager, data ExportData) error {
 
 	// Import clones
 	for _, c := range data.Clones {
-		clone, err := UnmarshalCloneJSON([]byte("")) // simplified
+		raw, err := json.Marshal(c)
+		if err != nil {
+			continue
+		}
+		clone, err := UnmarshalCloneJSON(raw)
 		if err != nil {
 			continue
 		}
@@ -1357,5 +1382,4 @@ func IsValidLBStrategy(s string) bool {
 func main() {
 	// This main function is used for gomobile bind to create the .aar
 	// The actual Android integration happens in the Kotlin project
-	_ = nil
 }
