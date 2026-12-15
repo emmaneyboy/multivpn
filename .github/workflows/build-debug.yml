@@ -48,6 +48,7 @@ jobs:
         run: |
           if [ ! -f gradlew ]; then
             tmpdir="$(mktemp -d)"
+            touch "$tmpdir/settings.gradle.kts"
             (cd "$tmpdir" && gradle wrapper --distribution-type bin)
             cp "$tmpdir/gradlew" "$tmpdir/gradlew.bat" .
             mkdir -p gradle/wrapper
