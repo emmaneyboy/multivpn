@@ -35,7 +35,7 @@ android {
 dependencies {
 
     // Material 3
-    implementation("androidx.material3:material3:1.2.0")
+    implementation("androidx.compose.material3:material3:1.2.0")
 
     // Compose BOM - Bill of Materials
     implementation(platform("androidx.compose:compose-bom:2024.05.00"))
@@ -43,7 +43,6 @@ dependencies {
     // Compose core
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
-    implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.animation:animation")
     implementation("androidx.compose.ui:ui-graphics")
 
