@@ -110,3 +110,4 @@ fun shouldShowBatteryOptimizationExplanation(context: Context): Boolean {
     }
     return false
 }
+}
