@@ -816,7 +816,8 @@ func (st *SSHTransport) AddClone(cloneID, localAddr, remoteAddr string) error {
 // RemoveClone removes an SSH channel for a clone
 func (st *SSHTransport) RemoveClone(cloneID string) {
 	st.Mu.Lock()
-	defer st.Mu.Unlock delete(st.Clones, cloneID)
+	defer st.Mu.Unlock()
+	delete(st.Clones, cloneID)
 }
 
 // GetChannel returns the SSH channel for a clone
