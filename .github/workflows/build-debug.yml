@@ -40,6 +40,21 @@ jobs:
         with:
           packages: 'platforms;android-34 build-tools;34.0.0 platform-tools'
 
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Generate Gradle wrapper
+        working-directory: ./multvpn/app
+        run: |
+          if [ ! -f gradlew ]; then
+            tmpdir="$(mktemp -d)"
+            (cd "$tmpdir" && gradle wrapper --distribution-type bin)
+            cp "$tmpdir/gradlew" "$tmpdir/gradlew.bat" .
+            mkdir -p gradle/wrapper
+            cp "$tmpdir/gradle/wrapper/gradle-wrapper.jar" "$tmpdir/gradle/wrapper/gradle-wrapper.properties" gradle/wrapper/
+          fi
+          chmod +x gradlew
+
       - name: Assemble debug APK
         working-directory: ./multvpn/app
         run: ./gradlew assembleDebug
