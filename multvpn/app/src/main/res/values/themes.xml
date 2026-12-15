@@ -17,7 +17,7 @@
         <item name="colorSurface">@color/surface_color</item>
         <item name="colorSurfaceVariant">@color/surface_variant_color</item>
         <item name="colorOnSurface">@color/on_surface_color</item>
-        <item name="colorBackground">@color/background_color</item>
+        <item name="android:colorBackground">@color/background_color</item>
         <item name="colorOnBackground">@color/on_background_color</item>
 
         <!-- Error color. -->
