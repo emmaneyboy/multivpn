@@ -36,6 +36,7 @@ dependencies {
 
     // Material 3
     implementation("androidx.compose.material3:material3:1.2.0")
+    implementation("com.google.android.material:material:1.12.0")
 
     // Compose BOM - Bill of Materials
     implementation(platform("androidx.compose:compose-bom:2024.05.00"))
