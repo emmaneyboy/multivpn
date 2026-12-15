@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!-- Strings -->
+    <string name="app_name">MultiVPN</string>
+    <string name="menu_dashboard">Dashboard</string>
+    <string name="menu_clones">Clones</string>
+    <string name="menu_profiles">Profiles</string>
+    <string name="menu_resolvers">Resolvers</string>
+    <string name="menu_split_tunnel">Split Tunnel</string>
+    <string name="menu_diagnostics">Diagnostics</string>
+    <string name="menu_settings">Settings</string>
+
+    <!-- Dashboard -->
+    <string name="txt_live_throughput">Live Throughput</string>
+    <string name="txt_total_traffic">Total Traffic</string>
+    <string name="txt_active_clones">Active Clones</string>
+    <string name="btn_reset_stats">Reset Traffic Stats</string>
+
+    <!-- Clones -->
+    <string name="btn_add_clone">Add Clone</string>
+    <string name="btn_quick_3_clones">+3 Clones</string>
+    <string name="btn_quick_5_clones">+5 Clones</string>
+    <string name="txt_clone_health">Health</string>
+    <string name="txt_clone_latency">Latency</string>
+    <string name="txt_clone_stats">Stats</string>
+    <string name="btn_edit_clone">Edit</string>
+    <string name="btn_delete_clone">Delete</string>
+
+    <!-- Profiles -->
+    <string name="btn_add_profile">Add Profile</string>
+    <string name="btn_merge_profiles">Merge Profiles</string>
+    <string name="btn_export">Export</string>
+    <string name="btn_import">Import</string>
+    <string name="btn_restore_defaults">Restore Defaults</string>
+    <string name="txt_profile_name">Profile Name</string>
+    <string name="txt_profile_domain">Domain</string>
+    <string name="txt_profile_public_key">Public Key</string>
+    <string name="txt_profile_ssh_host">SSH Host</string>
+    <string name="txt_profile_ssh_user">SSH User</string>
+    <string name="txt_profile_ssh_key">SSH Key</string>
+
+    <!-- Resolvers -->
+    <string name="btn_add_resolver">Add Resolver</string>
+    <string name="txt_resolver_endpoint">Resolver Endpoint</string>
+    <string name="txt_resolver_public_key">Public Key</string>
+    <string name="btn_quick_presets">Quick Presets</string>
+
+    <!-- Split Tunnel -->
+    <string name="txt_split_tunnel_mode">Split Tunneling Mode</string>
+    <string name="txt_mode_all_apps">All Apps</string>
+    <string name="txt_mode_bypass">Bypass Selected Apps</string>
+    <string name="txt_mode_only_selected">Only Selected Apps</string>
+    <string name="btn_add_allowed">Add Allowed App</string>
+    <string name="btn_add_disallowed">Add Disallowed App</string>
+
+    <!-- Diagnostics -->
+    <string name="txt_ping_test">Ping Test</string>
+    <string name="txt_connectivity">Connectivity</string>
+    <string name="txt_rtt">RTT (ms)</string>
+    <string name="btn_run_ping">Run Ping</string>
+
+    <!-- Settings -->
+    <string name="txt_keep_alive_interval">Keep-Alive Interval (seconds)</string>
+    <string name="txt_keep_alive_forward">Keep-Alive Forward Target</string>
+    <string name="txt_battery_optimization">Battery Optimization</string>
+    <string name="btn_optimization_settings">Open Settings</string>
+    <string name="txt_restore_confirm">Are you sure you want to restore all default settings?</string>
+    <string name="btn_restore_yes">Yes</string>
+    <string name="btn_restore_no">No</string>
+
+    <!-- Themes -->
+    <string name="txt_light_mode">Light</string>
+    <string name="txt_dark_mode">Dark</string>
+    <string name="txt_system_mode">System</string>

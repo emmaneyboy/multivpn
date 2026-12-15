@@ -1,0 +1,119 @@
+name: Signed Tag Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: '1.21'
+
+      - name: Install gomobile
+        run: |
+          go install golang.org/x/mobile/cmd/gomobile@latest
+          gomobile init
+
+      - name: Build Go .aar library
+        run: |
+          cd go
+          go build -o multvpn-aar ./...
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v5
+        with:
+          api-level: 34
+          ANDROID_BUILD_TOOLS_VERSION: "34.0.0"
+
+      - name: Configure Gradle signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          # Create keystore directory
+          mkdir -p ~/.android
+
+          # Decode and write keystore
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > ~/.android/keystore.jks
+
+          # Create properties file for Gradle signing
+          cat > app/gradle/local.properties <<'EOF'
+          keystore.path=~/.android/keystore.jks
+          keystore.password=$ANDROID_STORE_PASSWORD
+          key.alias=$ANDROID_KEY_ALIAS
+          key.password=$ANDROID_KEY_PASSWORD
+          EOF
+
+      - name: Assemble release APK
+        working-directory: ./app
+        run: |
+          ./gradlew assembleRelease \
+            -Pandroid.signing.enabled=true \
+            -Pandroid.signing.store.file=~/.android/keystore.jks \
+            -Pandroid.signing.store.password=$ANDROID_STORE_PASSWORD \
+            -Pandroid.signing.key.alias=$ANDROID_KEY_ALIAS \
+            -Pandroid.signing.key.password=$ANDROID_KEY_PASSWORD
+
+      - name: Assemble release AAB (optional)
+        working-directory: ./app
+        run: ./gradlew bundleRelease
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: multvpn-release-apks
+          path: |
+            app/build/outputs/apk/release/app-release.apk
+            app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: "Release ${{ github.ref_name }}"
+          files: |
+            app/build/outputs/apk/release/app-release.apk
+            app/build/outputs/bundle/release/app-release.aab
+          body: |
+            ## MultiVPN Release
+
+            ### What's new
+            - Stabilized dnstt multi-clone support
+            - Improved SOCKS5 balancer with udpgw
+            - Enhanced load balancing strategies
+            - Split tunneling support
+
+            ### Features
+            - Multi-clone DNSTT with fault isolation
+            - SSH transport support
+            - Local SOCKS5 balancer on 127.0.0.1:10808
+            - UDPGW forwarding (127.0.0.1:7300)
+            - Split tunneling (All/Bypass/Only Selected apps)
+            - Profile management with merge functionality
+            - Resolver list with multi-assignment
+            - Battery optimization controls
+
+            ### Artifacts
+            - Debug APK: Available in build artifacts
+            - Release APK: Attached to this release
