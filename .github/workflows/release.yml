@@ -56,7 +56,8 @@ jobs:
           echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > ~/.android/keystore.jks
 
           # Create properties file for Gradle signing
-          cat > app/gradle/local.properties <<'EOF'
+          mkdir -p multvpn/app/gradle
+          cat > multvpn/app/gradle/local.properties <<'EOF'
           keystore.path=~/.android/keystore.jks
           keystore.password=$ANDROID_STORE_PASSWORD
           key.alias=$ANDROID_KEY_ALIAS
@@ -64,7 +65,7 @@ jobs:
           EOF
 
       - name: Assemble release APK
-        working-directory: ./app
+        working-directory: ./multvpn/app
         run: |
           ./gradlew assembleRelease \
             -Pandroid.signing.enabled=true \
@@ -74,7 +75,7 @@ jobs:
             -Pandroid.signing.key.password=$ANDROID_KEY_PASSWORD
 
       - name: Assemble release AAB (optional)
-        working-directory: ./app
+        working-directory: ./multvpn/app
         run: ./gradlew bundleRelease
 
       - name: Upload release artifacts
@@ -82,8 +83,8 @@ jobs:
         with:
           name: multvpn-release-apks
           path: |
-            app/build/outputs/apk/release/app-release.apk
-            app/build/outputs/bundle/release/app-release.aab
+            multvpn/app/build/outputs/apk/release/app-release.apk
+            multvpn/app/build/outputs/bundle/release/app-release.aab
           if-no-files-found: error
 
       - name: Publish GitHub Release
@@ -92,8 +93,8 @@ jobs:
           tag_name: ${{ github.ref_name }}
           name: "Release ${{ github.ref_name }}"
           files: |
-            app/build/outputs/apk/release/app-release.apk
-            app/build/outputs/bundle/release/app-release.aab
+            multvpn/app/build/outputs/apk/release/app-release.apk
+            multvpn/app/build/outputs/bundle/release/app-release.aab
           body: |
             ## MultiVPN Release
 
