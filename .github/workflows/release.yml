@@ -34,7 +34,7 @@ jobs:
 
       - name: Build Go .aar library
         run: |
-          cd go
+          cd multvpn/go/mod
           go build -o multvpn-aar ./...
 
       - name: Set up Android SDK
