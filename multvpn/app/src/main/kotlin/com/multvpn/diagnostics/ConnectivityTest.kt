@@ -1,11 +1,10 @@
 package com.multvpn.diagnostics
 
+import android.util.Log
 import com.multvpn.model.CloneHealth
 import com.multvpn.model.CloneStatus
-import com.multvpn.model.CloneStats
 import com.multvpn.model.Resolver
 import java.net.InetAddress
-import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
 
 /**
@@ -28,9 +27,9 @@ object ConnectivityTest {
     ): Boolean {
         try {
             val address = InetAddress.getByName(host)
-            val socket = java.net.Socket()
-            socket.connect(java.net.InetSocketAddress(address, port), timeoutMs)
-            socket.close()
+            java.net.Socket().use { socket ->
+                socket.connect(java.net.InetSocketAddress(address, port), timeoutMs)
+            }
             return true
         } catch (e: Exception) {
             Log.d("ConnectivityTest", "Connectivity test failed: ${e.message}")
@@ -59,9 +58,9 @@ object ConnectivityTest {
                 val startTime = System.nanoTime()
 
                 // Send ping - just attempt resolution and connection
-                val socket = java.net.Socket()
-                socket.connect(java.net.InetSocketAddress(address, 53), timeoutMs)
-                socket.close()
+                java.net.Socket().use { socket ->
+                    socket.connect(java.net.InetSocketAddress(address, 53), timeoutMs)
+                }
 
                 val endTime = System.nanoTime()
                 val rttNs = endTime - startTime
@@ -97,7 +96,7 @@ object ConnectivityTest {
         resolver: Resolver,
         timeoutMs: Int = 5000
     ): PingTestResult {
-        return pingHost(resolver.Endpoint, 1, timeoutMs)
+        return pingHost(resolver.endpoint, 1, timeoutMs)
     }
 
     /**
@@ -106,12 +105,12 @@ object ConnectivityTest {
      * @return Map of clone ID to PingTestResult
      */
     fun testAllClones(clones: List<CloneHealth>): Map<String, PingTestResult> {
-        var map = mutable.Map<String, PingTestResult>()
+        val map = mutableMapOf<String, PingTestResult>()
         for (clone in clones) {
             // Test with the clone's assigned resolvers
             // In a real implementation, we'd use the clone's resolver list
             val result = pingHost("8.8.8.8", 1, 3000)
-            map[clone.Status.toString()] = result
+            map[clone.cloneID] = result
         }
         return map.toMap()
     }
@@ -144,33 +143,5 @@ object ConnectivityTest {
             activeSessions = 0,
             loadFactor = 0.0
         )
-    }
-}
-
-/**
- * Model classes for diagnostics and UI display.
- * These are simplified representations of the Go core types.
- */
-
-/**
- * Clone health state for UI display.
- */
-data class CloneHealth(
-    val status: CloneStatus,
-    val latency: Long, // in milliseconds
-    val lastSeen: Long, // epoch milliseconds
-    val activeSessions: Int,
-    val loadFactor: Double // 0.0 to 1.0
-)
-
-// Extensions for CloneStatus
-fun CloneStatus.toString(): String {
-    return when (this) {
-        -> "Healthy"
-        -> "Degraded"
-        -> "Reconnecting"
-        -> "Quarantined"
-        -> "Disabled"
-        else -> "Unknown"
     }
 }

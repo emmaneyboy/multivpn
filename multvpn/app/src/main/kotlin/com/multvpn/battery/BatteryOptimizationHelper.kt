@@ -3,11 +3,11 @@ package com.multvpn.battery
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
-import android.content.DialogInterface
-import android.os.BatteryManager
+import android.content.Intent
 import android.os.PowerManager
-import android.util.Log
+import android.provider.Settings
 import androidx.core.content.ContextCompat
+import com.multvpn.R
 
 /**
  * Battery optimization helper for VPN services.
@@ -15,8 +15,6 @@ import androidx.core.content.ContextCompat
  * a one-tap button to open the settings.
  */
 object BatteryOptimizationHelper {
-
-    private static const TAG = "BatteryOptimizationHelper"
 
 /**
  * Check if the app is ignoring battery optimizations.
@@ -54,12 +52,7 @@ fun openBatteryOptimizationSettings(activity: Activity, confirmationListener: ((
         .setMessage(message)
         .setPositiveButton("Open Settings") { _, _ ->
             // Open battery optimization settings
-            val intent = android.content.Intent(android.settings.IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-            intent.putExtra(
-                android.settings.EXTRA_APPLICATION_ID,
-                android.content.ComponentName(activity.packageName, activity.javaClass.name)
-            )
-            activity.startActivity(intent)
+            activity.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
 
             if (confirmationListener != null) {
                 confirmationListener(true)
@@ -86,8 +79,8 @@ fun createVpnForegroundNotification(context: Context, vpnActive: Boolean): andro
     val builder = android.app.Notification.Builder(context, "multvpn_channel")
         .setSmallIcon(android.R.drawable.ic_menu_add)
         .setContentTitle("MultiVPN")
-        .setContentText(if (vpnActive) "VPN active" : "VPN disconnected")
-        .setColor(MaterialThemeColor(context).primary)
+        .setContentText(if (vpnActive) "VPN active" else "VPN disconnected")
+        .setColor(materialThemeColor(context))
         .setOngoing(true)
         .setPriority(android.app.Notification.PRIORITY_HIGH)
 
@@ -100,10 +93,8 @@ fun createVpnForegroundNotification(context: Context, vpnActive: Boolean): andro
  * @param context Context
  * @return MaterialTheme colors
  */
-fun MaterialThemeColor(context: Context) {
-    // This would ideally use MaterialTheme.colors from Compose
-    // For now, return default colors
-}
+private fun materialThemeColor(context: Context): Int =
+    ContextCompat.getColor(context, R.color.primary_color)
 
 /**
  * Check if we should show the battery optimization explanation.
