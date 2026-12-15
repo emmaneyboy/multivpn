@@ -82,6 +82,10 @@ jobs:
 
       - name: Assemble release APK
         working-directory: ./multvpn/app
+        env:
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           ./gradlew assembleRelease \
             -Pandroid.signing.enabled=true \
@@ -92,15 +96,25 @@ jobs:
 
       - name: Assemble release AAB (optional)
         working-directory: ./multvpn/app
-        run: ./gradlew bundleRelease
+        env:
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          ./gradlew bundleRelease \
+            -Pandroid.signing.enabled=true \
+            -Pandroid.signing.store.file=~/.android/keystore.jks \
+            -Pandroid.signing.store.password=$ANDROID_STORE_PASSWORD \
+            -Pandroid.signing.key.alias=$ANDROID_KEY_ALIAS \
+            -Pandroid.signing.key.password=$ANDROID_KEY_PASSWORD
 
       - name: Upload release artifacts
         uses: actions/upload-artifact@v7
         with:
           name: multvpn-release-apks
           path: |
-            multvpn/app/build/outputs/apk/release/app-release.apk
-            multvpn/app/build/outputs/bundle/release/app-release.aab
+            multvpn/app/build/outputs/apk/release/*.apk
+            multvpn/app/build/outputs/bundle/release/*.aab
           if-no-files-found: error
 
       - name: Publish GitHub Release
@@ -109,8 +123,8 @@ jobs:
           tag_name: ${{ github.ref_name }}
           name: "Release ${{ github.ref_name }}"
           files: |
-            multvpn/app/build/outputs/apk/release/app-release.apk
-            multvpn/app/build/outputs/bundle/release/app-release.aab
+            multvpn/app/build/outputs/apk/release/*.apk
+            multvpn/app/build/outputs/bundle/release/*.aab
           body: |
             ## MultiVPN Release
 

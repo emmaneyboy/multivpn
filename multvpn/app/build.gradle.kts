@@ -15,6 +15,32 @@ android {
         versionName = "1.0"
     }
 
+    signingConfigs {
+        create("release") {
+            val signingStoreFile = project.findProperty("android.signing.store.file")?.toString()
+            if (!signingStoreFile.isNullOrBlank()) {
+                val expandedStoreFile = if (signingStoreFile.startsWith("~")) {
+                    System.getProperty("user.home") + signingStoreFile.substring(1)
+                } else {
+                    signingStoreFile
+                }
+                storeFile = file(expandedStoreFile)
+                storePassword = project.findProperty("android.signing.store.password")?.toString()
+                keyAlias = project.findProperty("android.signing.key.alias")?.toString()
+                keyPassword = project.findProperty("android.signing.key.password")?.toString()
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            if (!project.findProperty("android.signing.store.file")?.toString().isNullOrBlank()) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+            isMinifyEnabled = false
+        }
+    }
+
     buildFeatures {
         compose = true
     }
