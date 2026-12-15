@@ -64,5 +64,5 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: multvpn-debug-apk
-          path: multvpn/app/build/outputs/apk/debug/app-debug.apk
+          path: multvpn/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
