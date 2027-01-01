@@ -122,9 +122,10 @@ func TestPoolExponentialBackoffCapped(t *testing.T) {
 		if cd <= 0 {
 			t.Fatalf("cooldown not set: %v", cd)
 		}
-		if cd < last && h.ConsecutiveErr > 1 {
-			// Allow tiny clock granularity but backoff must not
-			// shrink before the cap.
+		if cd+time.Millisecond < last && h.ConsecutiveErr > 1 {
+			// Allow tiny clock/scheduling granularity between before and
+			// recordFailure's time.Now(), while ensuring backoff does not
+			// shrink.
 			t.Fatalf("cooldown shrank: %v -> %v", last, cd)
 		}
 		if cd > 60*time.Millisecond {
