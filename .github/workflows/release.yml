@@ -29,15 +29,26 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          # Recent SDK repositories no longer publish the legacy "tools"
+          # package, which setup-android@v3 tries by default. Keep the setup
+          # action limited to platform-tools and install the rest below.
+          packages: 'platform-tools'
+          accept-android-sdk-licenses: true
 
       - name: Install Android SDK packages and NDK
         run: |
-          yes | sdkmanager --licenses >/dev/null || true
-          sdkmanager --install \
-            "platform-tools" \
-            "platforms;android-35" \
-            "build-tools;35.0.0" \
-            "ndk;27.2.12479018"
+          set -euo pipefail
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          NDK_DIR="${ANDROID_NDK_LATEST_HOME:-}"
+          if [ -z "${NDK_DIR}" ] || [ ! -d "${NDK_DIR}" ]; then
+            sdkmanager "ndk;28.2.13676358"
+            NDK_DIR="${ANDROID_SDK_ROOT:-$ANDROID_HOME}/ndk/28.2.13676358"
+          fi
+          echo "ANDROID_NDK_HOME=${NDK_DIR}" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          echo "NDK at ${NDK_DIR}"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4

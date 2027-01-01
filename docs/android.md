@@ -112,9 +112,14 @@ Prerequisites on Linux/macOS (Windows works with WSL or equivalent tools):
   `gobind` to `@latest`).
 - JDK 17 and Gradle 8.9 (compatible with AGP 8.7.3).
 - Android SDK with platform 35, build-tools 35.0.0, platform-tools, and NDK
-  (CI installs `ndk;27.2.12479018`). Set `ANDROID_HOME` (or `ANDROID_SDK_ROOT`);
-  the script auto-selects the newest NDK under `$ANDROID_HOME/ndk` if
-  `ANDROID_NDK_HOME` is unset.
+  (CI uses the SDK's latest NDK or installs `ndk;28.2.13676358`, and exports
+  `ANDROID_NDK_HOME`). Set `ANDROID_HOME` (or `ANDROID_SDK_ROOT`); the script
+  auto-selects the newest NDK under `$ANDROID_HOME/ndk` if `ANDROID_NDK_HOME`
+  is unset.
+- The workflows pass `packages: 'platform-tools'` to
+  `android-actions/setup-android@v3` because newer SDK repositories no longer
+  publish the legacy `tools` package that the action otherwise tries to
+  install.
 
 Commands:
 

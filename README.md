@@ -168,7 +168,7 @@ The app requires the ARM64 gomobile AAR:
 
 ```bash
 export ANDROID_HOME=/path/to/android-sdk
-# optional: export ANDROID_NDK_HOME=/path/to/android-sdk/ndk/27.2.12479018
+# optional: export ANDROID_NDK_HOME=/path/to/android-sdk/ndk/28.2.13676358
 bash scripts/build-android-lib.sh
 gradle --no-daemon :app:assembleDebug :app:assembleRelease
 adb install -r app/build/outputs/apk/debug/app-debug.apk
