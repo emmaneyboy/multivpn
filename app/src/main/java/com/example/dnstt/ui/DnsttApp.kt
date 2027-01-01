@@ -47,7 +47,9 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.dnstt.data.AppSettings
+import com.example.dnstt.data.ClonePreset
 import com.example.dnstt.data.SettingsStore
+import com.example.dnstt.data.TunnelProfile
 import com.example.dnstt.tunnel.ResolverSnapshot
 import com.example.dnstt.tunnel.TunnelSnapshot
 import java.util.Locale
