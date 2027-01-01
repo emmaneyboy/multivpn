@@ -5,6 +5,8 @@ import android.content.Intent
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import com.example.dnstt.data.AppSettings
+import com.example.dnstt.data.ClonePreset
+import com.example.dnstt.data.TunnelProfile
 import com.example.dnstt.service.DnsttVpnService
 import com.example.dnstt.tunnel.TunnelManager
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -15,6 +17,8 @@ class DnsttViewModel(application: Application) : AndroidViewModel(application) {
     private val manager = TunnelManager.apply { init(application) }
 
     val settings: StateFlow<AppSettings> = manager.store.settings
+    val profiles: StateFlow<List<TunnelProfile>> = manager.store.profiles
+    val activeProfileId: StateFlow<String> = manager.store.activeProfileId
     val snapshot = manager.snapshot
 
     private val _actionMessage = MutableStateFlow<String?>(null)
@@ -22,6 +26,47 @@ class DnsttViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateSettings(transform: (AppSettings) -> AppSettings) {
         manager.store.update(transform)
+    }
+
+    fun createProfile(name: String) {
+        val created = manager.store.createProfile(name, settings.value, activate = true)
+        _actionMessage.value = "Created profile \"${created.name}\""
+    }
+
+    fun saveCurrentToProfile(id: String) {
+        if (manager.store.updateProfile(id, settings = settings.value)) {
+            _actionMessage.value = "Profile updated with current settings"
+        }
+    }
+
+    fun renameProfile(id: String, name: String) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) {
+            _actionMessage.value = "Profile name cannot be empty"
+            return
+        }
+        if (manager.store.updateProfile(id, name = trimmed)) {
+            _actionMessage.value = "Renamed profile to \"$trimmed\""
+        }
+    }
+
+    fun deleteProfile(id: String) {
+        if (manager.store.deleteProfile(id)) {
+            _actionMessage.value = "Profile deleted"
+        }
+    }
+
+    fun cloneProfile(sourceId: String, preset: ClonePreset, newName: String? = null) {
+        val cloned = manager.store.cloneProfile(sourceId, preset, newName)
+        if (cloned != null) {
+            _actionMessage.value = "Cloned \"${cloned.name}\""
+        }
+    }
+
+    fun activateProfile(id: String) {
+        if (manager.store.activateProfile(id)) {
+            _actionMessage.value = "Loaded profile settings"
+        }
     }
 
     fun startTunnel() {

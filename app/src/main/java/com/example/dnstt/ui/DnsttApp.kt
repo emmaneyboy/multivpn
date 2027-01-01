@@ -65,10 +65,12 @@ fun DnsttTheme(content: @Composable () -> Unit) {
 @Composable
 fun DnsttApp(viewModel: DnsttViewModel) {
     val settings by viewModel.settings.collectAsState()
+    val profiles by viewModel.profiles.collectAsState()
+    val activeProfileId by viewModel.activeProfileId.collectAsState()
     val snapshot by viewModel.snapshot.collectAsState()
     val message by viewModel.actionMessage.collectAsState()
     var selectedTab by rememberSaveable { mutableStateOf(0) }
-    val tabs = listOf("Dashboard", "Connection", "Server", "DNS", "Stats", "Logs", "Settings")
+    val tabs = listOf("Dashboard", "Connection", "Profiles", "Server", "DNS", "Stats", "Logs", "Settings")
 
     Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
         Column(
@@ -119,10 +121,11 @@ fun DnsttApp(viewModel: DnsttViewModel) {
                 when (selectedTab) {
                     0 -> DashboardScreen(snapshot, settings, viewModel)
                     1 -> ConnectionScreen(snapshot, viewModel)
-                    2 -> ServerScreen(settings, viewModel)
-                    3 -> ResolverScreen(settings, snapshot, viewModel)
-                    4 -> StatsScreen(snapshot)
-                    5 -> LogsScreen(snapshot, viewModel)
+                    2 -> ProfilesScreen(profiles, activeProfileId, viewModel)
+                    3 -> ServerScreen(settings, viewModel)
+                    4 -> ResolverScreen(settings, snapshot, viewModel)
+                    5 -> StatsScreen(snapshot)
+                    6 -> LogsScreen(snapshot, viewModel)
                     else -> SettingsScreen(settings, viewModel)
                 }
             }
@@ -281,6 +284,152 @@ private fun ConnectionScreen(snapshot: TunnelSnapshot, viewModel: DnsttViewModel
                         "session; resolver failover is sequential, not multipath.",
                     style = MaterialTheme.typography.bodySmall
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfilesScreen(
+    profiles: List<TunnelProfile>,
+    activeProfileId: String,
+    viewModel: DnsttViewModel
+) {
+    var newName by rememberSaveable { mutableStateOf("") }
+    var selectedPreset by remember { mutableStateOf(ClonePreset.EXACT) }
+    var editingId by remember { mutableStateOf<String?>(null) }
+    var editingName by remember { mutableStateOf("") }
+
+    ScreenColumn {
+        Card {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("Profile management", style = MaterialTheme.typography.titleMedium)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = newName,
+                        onValueChange = { newName = it },
+                        label = { Text("New profile name") },
+                        placeholder = { Text("e.g. Work, Home, Backup") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Button(onClick = {
+                        viewModel.createProfile(newName)
+                        newName = ""
+                    }) {
+                        Text("Create")
+                    }
+                }
+                Text(
+                    "Quick clone preset (used when you tap Clone on any profile):",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    itemsIndexed(ClonePreset.entries) { _, preset ->
+                        FilterChip(
+                            selected = selectedPreset == preset,
+                            onClick = { selectedPreset = preset },
+                            label = { Text(preset.label) }
+                        )
+                    }
+                }
+            }
+        }
+        if (profiles.isEmpty()) {
+            Text(
+                "No saved profiles yet. Create one above to save your current settings.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        profiles.forEach { profile ->
+            val isActive = profile.id == activeProfileId
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = if (isActive) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant
+                    }
+                )
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (editingId == profile.id) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(
+                                value = editingName,
+                                onValueChange = { editingName = it },
+                                label = { Text("Rename profile") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            TextButton(onClick = {
+                                viewModel.renameProfile(profile.id, editingName)
+                                editingId = null
+                            }) { Text("Save") }
+                            TextButton(onClick = { editingId = null }) { Text("Cancel") }
+                        }
+                    } else {
+                        Text(
+                            if (isActive) "${profile.name} (Active)" else profile.name,
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                    }
+                    if (profile.clonedFrom.isNotBlank()) {
+                        Text(
+                            "Cloned from: ${profile.clonedFrom}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Text(
+                        "Domain: ${profile.settings.domain.ifBlank { "not set" }} · " +
+                            "Route: ${if (profile.settings.routeMode == "split") "Split (${profile.settings.splitMode})" else "Full"} · " +
+                            "Max: ${profile.settings.maxOutstanding}",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        item {
+                            OutlinedButton(onClick = { viewModel.activateProfile(profile.id) }) {
+                                Text("Load")
+                            }
+                        }
+                        item {
+                            OutlinedButton(onClick = { viewModel.saveCurrentToProfile(profile.id) }) {
+                                Text("Update")
+                            }
+                        }
+                        item {
+                            OutlinedButton(onClick = {
+                                editingId = profile.id
+                                editingName = profile.name
+                            }) {
+                                Text("Rename")
+                            }
+                        }
+                        item {
+                            OutlinedButton(onClick = {
+                                viewModel.cloneProfile(profile.id, selectedPreset)
+                            }) {
+                                Text("Clone")
+                            }
+                        }
+                        item {
+                            TextButton(onClick = { viewModel.deleteProfile(profile.id) }) {
+                                Text("Delete")
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -599,6 +748,72 @@ private fun LogsScreen(snapshot: TunnelSnapshot, viewModel: DnsttViewModel) {
 @Composable
 private fun SettingsScreen(settings: AppSettings, viewModel: DnsttViewModel) {
     ScreenColumn {
+        Card {
+            val isSplit = settings.routeMode == "split"
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("Routing & split tunneling", style = MaterialTheme.typography.titleMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = !isSplit,
+                        onClick = { viewModel.updateSettings { it.copy(routeMode = "full") } },
+                        label = { Text("Full route") }
+                    )
+                    FilterChip(
+                        selected = isSplit,
+                        onClick = { viewModel.updateSettings { it.copy(routeMode = "split") } },
+                        label = { Text("Split tunneling") }
+                    )
+                }
+                SwitchRow(
+                    label = "Bypass LAN / private subnets",
+                    checked = settings.bypassLan,
+                    onCheckedChange = { value ->
+                        viewModel.updateSettings { it.copy(bypassLan = value) }
+                    }
+                )
+                if (isSplit) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = settings.splitMode != "include",
+                            onClick = { viewModel.updateSettings { it.copy(splitMode = "exclude") } },
+                            label = { Text("Exclude listed") }
+                        )
+                        FilterChip(
+                            selected = settings.splitMode == "include",
+                            onClick = { viewModel.updateSettings { it.copy(splitMode = "include") } },
+                            label = { Text("Include only listed") }
+                        )
+                    }
+                    OutlinedTextField(
+                        value = settings.splitApps,
+                        onValueChange = { value ->
+                            viewModel.updateSettings { it.copy(splitApps = value) }
+                        },
+                        label = { Text("App package names") },
+                        supportingText = { Text("Comma or newline separated (e.g. com.example.app)") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = settings.splitCidrs,
+                        onValueChange = { value ->
+                            viewModel.updateSettings { it.copy(splitCidrs = value) }
+                        },
+                        label = { Text("IP / CIDR ranges") },
+                        supportingText = { Text("Comma or newline separated (e.g. 192.168.0.0/16, 10.0.0.0/8)") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                Text(
+                    "Note: saved per profile. Current build runs in local TCP forwarder " +
+                        "(proxy) mode; routing/split-tunnel policies apply when full-device TUN mode is enabled.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
         Card {
             Column(
                 modifier = Modifier.fillMaxWidth().padding(16.dp),
