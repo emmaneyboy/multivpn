@@ -15,7 +15,12 @@ data class AppSettings(
     val queryTimeoutMs: Int = 20000,
     val connectTimeoutMs: Int = 30000,
     val listenPort: Int = 7000,
-    val autoReconnect: Boolean = true
+    val autoReconnect: Boolean = true,
+    val authMode: String = "none",
+    val username: String = "",
+    val password: String = "",
+    val authToken: String = "",
+    val clientKey: String = ""
 )
 
 /** Persistent app configuration backed by SharedPreferences. */
@@ -34,7 +39,12 @@ class SettingsStore(context: Context) {
         queryTimeoutMs = prefs.getInt("queryTimeoutMs", 20000),
         connectTimeoutMs = prefs.getInt("connectTimeoutMs", 30000),
         listenPort = prefs.getInt("listenPort", 7000),
-        autoReconnect = prefs.getBoolean("autoReconnect", true)
+        autoReconnect = prefs.getBoolean("autoReconnect", true),
+        authMode = prefs.getString("authMode", "none") ?: "none",
+        username = prefs.getString("username", "") ?: "",
+        password = prefs.getString("password", "") ?: "",
+        authToken = prefs.getString("authToken", "") ?: "",
+        clientKey = prefs.getString("clientKey", "") ?: ""
     )
 
     @Synchronized
@@ -51,6 +61,11 @@ class SettingsStore(context: Context) {
             .putInt("connectTimeoutMs", next.connectTimeoutMs)
             .putInt("listenPort", next.listenPort)
             .putBoolean("autoReconnect", next.autoReconnect)
+            .putString("authMode", next.authMode)
+            .putString("username", next.username)
+            .putString("password", next.password)
+            .putString("authToken", next.authToken)
+            .putString("clientKey", next.clientKey)
             .apply()
         _settings.value = next
     }

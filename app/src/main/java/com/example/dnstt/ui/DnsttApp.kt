@@ -43,6 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.dnstt.data.AppSettings
@@ -319,6 +320,82 @@ private fun ServerScreen(settings: AppSettings, viewModel: DnsttViewModel) {
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+        }
+        Card {
+            val authModes = listOf("none", "auto", "password", "token", "pubkey", "socks5")
+            val activeMode = settings.authMode.ifBlank { "none" }
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("Authentication (optional)", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "The server public key above authenticates the dnstt tunnel itself (Noise NK). " +
+                        "Use these fields only if your upstream service requires stream-level auth. " +
+                        "Auto uses password when supplied, otherwise token or client key.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    itemsIndexed(authModes) { _, mode ->
+                        FilterChip(
+                            selected = activeMode == mode,
+                            onClick = { viewModel.updateSettings { it.copy(authMode = mode) } },
+                            label = { Text(mode.replaceFirstChar { it.uppercase() }) }
+                        )
+                    }
+                }
+                if (activeMode != "none") {
+                    OutlinedTextField(
+                        value = settings.username,
+                        onValueChange = { value ->
+                            viewModel.updateSettings { it.copy(username = value) }
+                        },
+                        label = { Text("Username") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                if (activeMode in listOf("auto", "password", "socks5")) {
+                    OutlinedTextField(
+                        value = settings.password,
+                        onValueChange = { value ->
+                            viewModel.updateSettings { it.copy(password = value) }
+                        },
+                        label = { Text("Password") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                if (activeMode in listOf("auto", "token")) {
+                    OutlinedTextField(
+                        value = settings.authToken,
+                        onValueChange = { value ->
+                            viewModel.updateSettings { it.copy(authToken = value) }
+                        },
+                        label = { Text("Auth token") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                if (activeMode in listOf("auto", "pubkey")) {
+                    OutlinedTextField(
+                        value = settings.clientKey,
+                        onValueChange = { value ->
+                            viewModel.updateSettings { it.copy(clientKey = value.trim()) }
+                        },
+                        label = { Text("Client key / credential") },
+                        supportingText = { Text("Optional fallback when no password is supplied") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
         }
         Button(onClick = { viewModel.restartTunnel() }, modifier = Modifier.fillMaxWidth()) {

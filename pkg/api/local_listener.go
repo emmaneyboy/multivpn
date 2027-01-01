@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net"
@@ -8,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"example.com/dnstt-go/internal/auth"
 	"example.com/dnstt-go/internal/protocol"
 )
 
@@ -19,6 +21,7 @@ const (
 type localListener struct {
 	ln      net.Listener
 	session protocol.Session
+	authCfg auth.Config
 	logf    func(format string, args ...interface{})
 
 	closed chan struct{}
@@ -31,10 +34,11 @@ type localListener struct {
 	sem    chan struct{}
 }
 
-func newLocalListener(ln net.Listener, sess protocol.Session, logf func(string, ...interface{})) *localListener {
+func newLocalListener(ln net.Listener, sess protocol.Session, authCfg auth.Config, logf func(string, ...interface{})) *localListener {
 	return &localListener{
 		ln:      ln,
 		session: sess,
+		authCfg: authCfg,
 		logf:    logf,
 		closed:  make(chan struct{}),
 		conns:   make(map[net.Conn]struct{}),
@@ -98,6 +102,30 @@ func (l *localListener) handle(local net.Conn) {
 	}
 	l.track(local, true)
 	l.track(stream, true)
+	if l.authCfg.Enabled() {
+		ctx, cancel := context.WithCancel(context.Background())
+		stopClose := make(chan struct{})
+		go func() {
+			select {
+			case <-l.closed:
+				cancel()
+			case <-stopClose:
+			}
+		}()
+		err := auth.AuthenticateStream(ctx, stream, l.authCfg)
+		close(stopClose)
+		cancel()
+		if err != nil {
+			l.track(local, false)
+			l.track(stream, false)
+			_ = stream.Close()
+			_ = local.Close()
+			if l.logf != nil {
+				l.logf("local forwarder: stream auth failed (%s): %v", l.authCfg.RedactedString(), err)
+			}
+			return
+		}
+	}
 	l.active.Add(1)
 	defer func() {
 		l.active.Add(-1)

@@ -17,13 +17,14 @@ import (
 
 	"www.bamsoftware.com/git/dnstt.git/noise"
 
+	"example.com/dnstt-go/internal/auth"
 	"example.com/dnstt-go/internal/client"
 	"example.com/dnstt-go/internal/dns"
 	"example.com/dnstt-go/internal/protocol"
 )
 
 // Options configures a Handle. It is retained from the original scaffold and
-// extended with optional pacing and timeout controls.
+// extended with optional pacing, timeout, and stream-level auth controls.
 type Options struct {
 	Domain           string
 	Resolvers        []string
@@ -33,6 +34,15 @@ type Options struct {
 	AdaptivePacing   bool
 	QueryTimeoutMs   int
 	ConnectTimeoutMs int
+	// Optional stream-level client authentication run inside the encrypted
+	// dnstt Noise NK tunnel. Leave AuthMode empty or "none" for unmodified
+	// upstream dnstt-server compatibility. Password, AuthToken, and ClientKey
+	// are sensitive and never logged.
+	AuthMode  string
+	Username  string
+	Password  string
+	AuthToken string
+	ClientKey string
 }
 
 // Handle is the embedding API used by the Android application. It owns the
@@ -43,6 +53,7 @@ type Handle struct {
 	client  *client.Client
 	cfg     client.Config
 	options Options
+	authCfg auth.Config
 
 	state      string
 	lastError  string
@@ -134,6 +145,17 @@ func (h *Handle) configure(options Options) error {
 		return err
 	}
 
+	authCfg := auth.Config{
+		Method:    options.AuthMode,
+		Username:  options.Username,
+		Password:  options.Password,
+		Token:     options.AuthToken,
+		ClientKey: options.ClientKey,
+	}
+	if err := authCfg.Validate(); err != nil {
+		return err
+	}
+
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.closed {
@@ -153,6 +175,7 @@ func (h *Handle) configure(options Options) error {
 	h.client = c
 	h.cfg = cfg
 	h.options = options
+	h.authCfg = authCfg
 	h.lastError = ""
 	h.state = "stopped"
 	return nil
@@ -190,6 +213,42 @@ func (h *Handle) SetConnectTimeoutMs(ms int) error {
 		return errors.New("cannot change timeout while a tunnel is active")
 	}
 	h.options.ConnectTimeoutMs = ms
+	return nil
+}
+
+// SetAuth configures optional stream-level client authentication run inside the
+// encrypted dnstt tunnel. Supported modes are "", "none", "auto", "password",
+// "token", "pubkey", and "socks5". It must be called while stopped. Credentials
+// are never logged.
+func (h *Handle) SetAuth(mode, username, password, token, clientKey string) error {
+	if h == nil {
+		return errors.New("handle is nil")
+	}
+	authCfg := auth.Config{
+		Method:    mode,
+		Username:  username,
+		Password:  password,
+		Token:     token,
+		ClientKey: clientKey,
+	}
+	if err := authCfg.Validate(); err != nil {
+		return err
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed {
+		return errors.New("handle is closed")
+	}
+	if h.state == "connecting" || h.state == "connected" {
+		return errors.New("cannot change auth while a tunnel is active")
+	}
+	h.authCfg = authCfg
+	h.options.AuthMode = mode
+	h.options.Username = username
+	h.options.Password = password
+	h.options.AuthToken = token
+	h.options.ClientKey = clientKey
+	h.log("info", "stream auth configured (%s)", authCfg.RedactedString())
 	return nil
 }
 
@@ -582,6 +641,7 @@ func (h *Handle) OpenStream() (int64, error) {
 	h.mu.RLock()
 	sess := h.session
 	state := h.state
+	authCfg := h.authCfg
 	h.mu.RUnlock()
 	if sess == nil || state != "connected" {
 		return 0, errors.New("tunnel is not connected")
@@ -595,6 +655,13 @@ func (h *Handle) OpenStream() (int64, error) {
 	conn, err := sess.OpenStream()
 	if err != nil {
 		return 0, err
+	}
+	if authCfg.Enabled() {
+		if err := auth.AuthenticateStream(context.Background(), conn, authCfg); err != nil {
+			_ = conn.Close()
+			h.log("error", "bridge stream auth failed (%s): %v", authCfg.RedactedString(), sanitizeErr(err))
+			return 0, err
+		}
 	}
 	id := h.nextID.Add(1)
 	h.streamsMu.Lock()
@@ -708,7 +775,7 @@ func (h *Handle) StartLocalListener(address string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	l := newLocalListener(ln, h.session, h.logf)
+	l := newLocalListener(ln, h.session, h.authCfg, h.logf)
 	h.local = l
 	go l.serve()
 	h.log("info", "local TCP forwarder listening on %s", ln.Addr().String())

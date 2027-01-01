@@ -43,6 +43,13 @@ func main() {
 		adaptive         bool
 		queryTimeoutMs   int
 		connectTimeoutMs int
+		authMode         string
+		authUser         string
+		authPass         string
+		authPassEnv      string
+		authToken        string
+		authTokenEnv     string
+		authClientKey    string
 		showVersion      bool
 	)
 	flag.Var(&resolvers, "resolver", "recursive DNS resolver (repeatable, comma-separated; udp/tcp/tls/https supported)")
@@ -57,6 +64,13 @@ func main() {
 	flag.BoolVar(&adaptive, "adaptive-pacing", false, "enable client-side AIMD query pacing")
 	flag.IntVar(&queryTimeoutMs, "query-timeout-ms", 20000, "per DNS exchange timeout in milliseconds")
 	flag.IntVar(&connectTimeoutMs, "connect-timeout-ms", 30000, "handshake timeout in milliseconds")
+	flag.StringVar(&authMode, "auth-mode", "none", "optional stream auth mode: none, auto, password, token, pubkey, socks5")
+	flag.StringVar(&authUser, "auth-user", "", "optional username for stream-level auth")
+	flag.StringVar(&authPass, "auth-pass", "", "optional password for stream-level auth (prefer -auth-pass-env)")
+	flag.StringVar(&authPassEnv, "auth-pass-env", "", "environment variable name containing the auth password")
+	flag.StringVar(&authToken, "auth-token", "", "optional token for stream-level auth (prefer -auth-token-env)")
+	flag.StringVar(&authTokenEnv, "auth-token-env", "", "environment variable name containing the auth token")
+	flag.StringVar(&authClientKey, "auth-client-key", "", "optional client key/credential for pubkey auth fallback")
 	flag.BoolVar(&showVersion, "version", false, "print pinned upstream revision and exit")
 	flag.Usage = func() {
 		fmt.Fprintf(flag.CommandLine.Output(), "Usage:\n  %s [options] DOMAIN [LOCALADDR]\n\n", os.Args[0])
@@ -113,6 +127,27 @@ func main() {
 		fatal("at least one resolver is required (-resolver, -udp, -doh, or -dot)")
 	}
 
+	if authPassEnv != "" {
+		if authPass != "" {
+			fatal("only one of -auth-pass and -auth-pass-env may be used")
+		}
+		v, ok := os.LookupEnv(authPassEnv)
+		if !ok {
+			fatal("environment variable %q is not set", authPassEnv)
+		}
+		authPass = v
+	}
+	if authTokenEnv != "" {
+		if authToken != "" {
+			fatal("only one of -auth-token and -auth-token-env may be used")
+		}
+		v, ok := os.LookupEnv(authTokenEnv)
+		if !ok {
+			fatal("environment variable %q is not set", authTokenEnv)
+		}
+		authToken = v
+	}
+
 	h, err := api.New(api.Options{
 		Domain:           domain,
 		PublicKey:        pubkeyHex,
@@ -122,6 +157,11 @@ func main() {
 		AdaptivePacing:   adaptive,
 		QueryTimeoutMs:   queryTimeoutMs,
 		ConnectTimeoutMs: connectTimeoutMs,
+		AuthMode:         authMode,
+		Username:         authUser,
+		Password:         authPass,
+		AuthToken:        authToken,
+		ClientKey:        authClientKey,
 	})
 	if err != nil {
 		fatal("configuration: %v", err)

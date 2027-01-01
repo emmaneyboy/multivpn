@@ -261,6 +261,13 @@ object TunnelManager {
                 settings.queryTimeoutMs.coerceAtLeast(0).toLong()
             )
             h.setConnectTimeoutMs(settings.connectTimeoutMs.coerceAtLeast(0).toLong())
+            h.setAuth(
+                settings.authMode.trim().ifEmpty { "none" },
+                settings.username.trim(),
+                settings.password,
+                settings.authToken,
+                settings.clientKey.trim()
+            )
         } catch (t: Throwable) {
             runCatching { h.close() }
             setFailure(t.message ?: "Invalid configuration", fatal = true)
