@@ -1,0 +1,675 @@
+package com.example.dnstt.ui
+
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.example.dnstt.data.AppSettings
+import com.example.dnstt.data.SettingsStore
+import com.example.dnstt.tunnel.ResolverSnapshot
+import com.example.dnstt.tunnel.TunnelSnapshot
+import java.util.Locale
+
+@Composable
+fun DnsttTheme(content: @Composable () -> Unit) {
+    val dark = isSystemInDarkTheme()
+    MaterialTheme(
+        colorScheme = if (dark) darkColorScheme() else lightColorScheme(),
+        content = content
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DnsttApp(viewModel: DnsttViewModel) {
+    val settings by viewModel.settings.collectAsState()
+    val snapshot by viewModel.snapshot.collectAsState()
+    val message by viewModel.actionMessage.collectAsState()
+    var selectedTab by rememberSaveable { mutableStateOf(0) }
+    val tabs = listOf("Dashboard", "Connection", "Server", "DNS", "Stats", "Logs", "Settings")
+
+    Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .padding(horizontal = 16.dp, vertical = 8.dp)
+        ) {
+            Text("dnstt-go", style = MaterialTheme.typography.headlineSmall)
+            Text(
+                "Android tunnel client · local TCP forwarder (proxy) mode",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(8.dp))
+            message?.let { msg ->
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(msg, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { viewModel.clearActionMessage() }) {
+                            Text("Dismiss")
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                itemsIndexed(tabs) { index, title ->
+                    FilterChip(
+                        selected = selectedTab == index,
+                        onClick = { selectedTab = index },
+                        label = { Text(title) }
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                when (selectedTab) {
+                    0 -> DashboardScreen(snapshot, settings, viewModel)
+                    1 -> ConnectionScreen(snapshot, viewModel)
+                    2 -> ServerScreen(settings, viewModel)
+                    3 -> ResolverScreen(settings, snapshot, viewModel)
+                    4 -> StatsScreen(snapshot)
+                    5 -> LogsScreen(snapshot, viewModel)
+                    else -> SettingsScreen(settings, viewModel)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScreenColumn(content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        content = content
+    )
+}
+
+@Composable
+private fun PhaseCard(snapshot: TunnelSnapshot) {
+    val phase = snapshot.phase
+    val label = when (phase) {
+        "connected" -> "Connected"
+        "connecting" -> "Connecting..."
+        "error" -> "Error"
+        else -> "Stopped"
+    }
+    val container = when (phase) {
+        "connected" -> MaterialTheme.colorScheme.primaryContainer
+        "connecting" -> MaterialTheme.colorScheme.secondaryContainer
+        "error" -> MaterialTheme.colorScheme.errorContainer
+        else -> MaterialTheme.colorScheme.surfaceVariant
+    }
+    val content = when (phase) {
+        "connected" -> MaterialTheme.colorScheme.onPrimaryContainer
+        "connecting" -> MaterialTheme.colorScheme.onSecondaryContainer
+        "error" -> MaterialTheme.colorScheme.onErrorContainer
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Card(colors = CardDefaults.cardColors(containerColor = container, contentColor = content)) {
+        Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+            Text(label, style = MaterialTheme.typography.titleLarge)
+            if (snapshot.error.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(snapshot.error, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ControlButtons(snapshot: TunnelSnapshot, viewModel: DnsttViewModel) {
+    val active = snapshot.phase == "connected" || snapshot.phase == "connecting"
+    Button(
+        onClick = { viewModel.startTunnel() },
+        enabled = !active,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Text(if (snapshot.phase == "connecting") "Connecting..." else "Start tunnel")
+    }
+    OutlinedButton(
+        onClick = { viewModel.restartTunnel() },
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Text("Reconnect")
+    }
+    OutlinedButton(
+        onClick = { viewModel.stopTunnel() },
+        enabled = snapshot.phase != "stopped",
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Text("Stop tunnel")
+    }
+}
+
+@Composable
+private fun DashboardScreen(
+    snapshot: TunnelSnapshot,
+    settings: AppSettings,
+    viewModel: DnsttViewModel
+) {
+    ScreenColumn {
+        PhaseCard(snapshot)
+        Card {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text("Tunnel", style = MaterialTheme.typography.titleMedium)
+                InfoRow(
+                    "Domain",
+                    snapshot.domain.ifBlank {
+                        settings.domain.ifBlank { "not configured" }
+                    }
+                )
+                InfoRow(
+                    "Local forwarder",
+                    snapshot.listenAddress.ifBlank { "stopped" }
+                )
+                InfoRow("Uptime", formatDuration(snapshot.uptimeMs))
+                InfoRow("Active local connections", snapshot.activeLocalConns.toString())
+                InfoRow(
+                    "DNS exchanges",
+                    "${snapshot.responsesReceived} responses / ${snapshot.queriesAttempted} attempted"
+                )
+                InfoRow("Average DNS RTT", formatMs(snapshot.avgRttMs))
+                InfoRow("Max in flight", snapshot.maxInFlight.toString())
+            }
+        }
+        ControlButtons(snapshot, viewModel)
+        Card {
+            Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                Text("Proxy mode (not full-device VPN)", style = MaterialTheme.typography.titleSmall)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "This build forwards TCP connections made to 127.0.0.1:<listen port> " +
+                        "through the dnstt tunnel to the server's configured upstream TCP " +
+                        "service. It does not intercept all device IP traffic yet. Configure " +
+                        "the server and a private key on the Server tab, choose resolvers on " +
+                        "the DNS tab, then press Start.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConnectionScreen(snapshot: TunnelSnapshot, viewModel: DnsttViewModel) {
+    ScreenColumn {
+        PhaseCard(snapshot)
+        Card {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text("Connection controls", style = MaterialTheme.typography.titleMedium)
+                InfoRow("Phase", snapshot.phase)
+                InfoRow("Local address", snapshot.listenAddress.ifBlank { "not listening" })
+                InfoRow("Active local connections", snapshot.activeLocalConns.toString())
+                InfoRow("Active tunnel streams", snapshot.activeStreams.toString())
+                InfoRow("Connected since", snapshot.connectedAt.ifBlank { "-" })
+            }
+        }
+        ControlButtons(snapshot, viewModel)
+        Card {
+            Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                Text("Forwarding traffic", style = MaterialTheme.typography.titleSmall)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Use adb forward tcp:<port> tcp:<port> to reach the on-device " +
+                        "loopback listener from a desktop, or connect a local app to " +
+                        "127.0.0.1:<port>. A new tunnel stream is opened for every TCP " +
+                        "connection and forwarded by dnstt-server to its configured " +
+                        "upstream TCP address. Multiple streams share one Noise/KCP " +
+                        "session; resolver failover is sequential, not multipath.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ServerScreen(settings: AppSettings, viewModel: DnsttViewModel) {
+    ScreenColumn {
+        Card {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("Server configuration", style = MaterialTheme.typography.titleMedium)
+                OutlinedTextField(
+                    value = settings.domain,
+                    onValueChange = { value ->
+                        viewModel.updateSettings { it.copy(domain = value) }
+                    },
+                    label = { Text("Tunnel domain") },
+                    supportingText = { Text("For example t.example.com") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = settings.publicKey,
+                    onValueChange = { value ->
+                        viewModel.updateSettings { it.copy(publicKey = value.trim()) }
+                    },
+                    label = { Text("Server public key (hex)") },
+                    supportingText = { Text("64 hex digits from dnstt-server -gen-key") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    "Domain and key changes apply on the next Connect or Reconnect.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        Button(onClick = { viewModel.restartTunnel() }, modifier = Modifier.fillMaxWidth()) {
+            Text("Apply and reconnect")
+        }
+    }
+}
+
+@Composable
+private fun ResolverScreen(
+    settings: AppSettings,
+    snapshot: TunnelSnapshot,
+    viewModel: DnsttViewModel
+) {
+    var newResolver by rememberSaveable { mutableStateOf("") }
+    val resolvers = SettingsStore.splitResolvers(settings.resolvers)
+    ScreenColumn {
+        Card {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("DNS resolver management", style = MaterialTheme.typography.titleMedium)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = newResolver,
+                        onValueChange = { newResolver = it },
+                        label = { Text("Resolver") },
+                        placeholder = { Text("1.1.1.1, tls://host:853, https://...") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Button(onClick = {
+                        if (viewModel.addResolver(newResolver)) newResolver = ""
+                    }) {
+                        Text("Add")
+                    }
+                }
+                Text(
+                    "Supported forms: host[:port] (UDP with TCP fallback on truncation), " +
+                        "udp://, tcp://, tls:// / dot:// (DNS over TLS), and https:// " +
+                        "(DNS over HTTPS). Add/remove applies to the live pool while " +
+                        "connected and is persisted for the next connection.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedButton(
+                    onClick = { viewModel.resetResolverHealth() },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Reset resolver health")
+                }
+            }
+        }
+        if (resolvers.isEmpty()) {
+            Text(
+                "No resolvers configured. Add at least one before connecting.",
+                color = MaterialTheme.colorScheme.error
+            )
+        }
+        resolvers.forEach { address ->
+            val health = snapshot.resolvers.firstOrNull { it.address == address }
+            ResolverCard(
+                address,
+                health,
+                onRemove = { viewModel.removeResolver(address) },
+                showRemove = true
+            )
+        }
+    }
+}
+
+@Composable
+private fun ResolverCard(
+    address: String,
+    health: ResolverSnapshot?,
+    onRemove: () -> Unit,
+    showRemove: Boolean = true
+) {
+    Card {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    address,
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.weight(1f)
+                )
+                if (showRemove) {
+                    TextButton(onClick = onRemove) { Text("Remove") }
+                }
+            }
+            if (health == null) {
+                Text(
+                    "No traffic recorded yet",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                InfoRow("Successes", health.successes.toString())
+                InfoRow("Failures", health.failures.toString())
+                InfoRow("Timeouts", health.timeouts.toString())
+                InfoRow("Consecutive errors", health.consecutiveErrors.toString())
+                InfoRow(
+                    "Success rate",
+                    String.format(Locale.US, "%.0f%%", health.successRate * 100.0)
+                )
+                InfoRow("Last RTT", formatMs(health.lastRttMs))
+                InfoRow("Average RTT", formatMs(health.avgRttMs))
+                if (health.cooldownMs > 0) {
+                    InfoRow("Cooldown", "${health.cooldownMs} ms")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatsScreen(snapshot: TunnelSnapshot) {
+    ScreenColumn {
+        Card {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text("Connection statistics", style = MaterialTheme.typography.titleMedium)
+                InfoRow("Phase", snapshot.phase)
+                InfoRow("Uptime", formatDuration(snapshot.uptimeMs))
+                InfoRow("Queries queued", snapshot.queriesQueued.toString())
+                InfoRow("Queries attempted", snapshot.queriesAttempted.toString())
+                InfoRow("Responses received", snapshot.responsesReceived.toString())
+                InfoRow("Exchange errors", snapshot.exchangeErrors.toString())
+                InfoRow("DNS timeouts", snapshot.timeouts.toString())
+                InfoRow("Query queue drops", snapshot.queueDropped.toString())
+                InfoRow("Response queue drops", snapshot.responseDropped.toString())
+                HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                InfoRow("Opaque query bytes", snapshot.bytesQuery.toString())
+                InfoRow("Opaque response bytes", snapshot.bytesResponse.toString())
+                InfoRow("Last DNS RTT", formatMs(snapshot.lastRttMs))
+                InfoRow("Average DNS RTT", formatMs(snapshot.avgRttMs))
+                InfoRow("Adaptive pacer interval", formatMs(snapshot.pacerIntervalMs))
+                InfoRow("Max in-flight exchanges", snapshot.maxInFlight.toString())
+                InfoRow("Active tunnel streams", snapshot.activeStreams.toString())
+                InfoRow("Active local connections", snapshot.activeLocalConns.toString())
+            }
+        }
+        Text("Resolver health", style = MaterialTheme.typography.titleMedium)
+        if (snapshot.resolvers.isEmpty()) {
+            Text(
+                "No resolver exchanges recorded yet.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        snapshot.resolvers.forEach { health ->
+            ResolverCard(health.address, health, onRemove = {}, showRemove = false)
+        }
+    }
+}
+
+@Composable
+private fun LogsScreen(snapshot: TunnelSnapshot, viewModel: DnsttViewModel) {
+    ScreenColumn {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                "Diagnostic logs (${snapshot.logs.size})",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(onClick = { viewModel.refresh() }) { Text("Refresh") }
+            TextButton(onClick = { viewModel.clearLogs() }) { Text("Clear") }
+        }
+        Text(
+            "Logs never include private keys, payloads, or credentials.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        if (snapshot.logs.isEmpty()) {
+            Text(
+                "No log entries yet.",
+                style = MaterialTheme.typography.bodySmall
+            )
+        } else {
+            snapshot.logs.asReversed().forEach { entry ->
+                Text(
+                    "${entry.time} [${entry.level}] ${entry.message}",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsScreen(settings: AppSettings, viewModel: DnsttViewModel) {
+    ScreenColumn {
+        Card {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("Settings", style = MaterialTheme.typography.titleMedium)
+                NumberSetting(
+                    label = "Local listen port",
+                    value = settings.listenPort,
+                    min = 1024,
+                    max = 65535,
+                    onChange = { value ->
+                        viewModel.updateSettings { it.copy(listenPort = value) }
+                    }
+                )
+                NumberSetting(
+                    label = "Max outstanding DNS exchanges",
+                    value = settings.maxOutstanding,
+                    min = 1,
+                    max = 1024,
+                    onChange = { value ->
+                        viewModel.updateSettings { it.copy(maxOutstanding = value) }
+                    }
+                )
+                NumberSetting(
+                    label = "Fixed query interval (ms, 0 = off)",
+                    value = settings.queryIntervalMs,
+                    min = 0,
+                    max = 60000,
+                    onChange = { value ->
+                        viewModel.updateSettings { it.copy(queryIntervalMs = value) }
+                    }
+                )
+                SwitchRow(
+                    label = "Adaptive pacing (AIMD-style client-side delay)",
+                    checked = settings.adaptivePacing,
+                    onCheckedChange = { value ->
+                        viewModel.updateSettings { it.copy(adaptivePacing = value) }
+                    }
+                )
+                NumberSetting(
+                    label = "Query timeout (ms)",
+                    value = settings.queryTimeoutMs,
+                    min = 1000,
+                    max = 300000,
+                    onChange = { value ->
+                        viewModel.updateSettings { it.copy(queryTimeoutMs = value) }
+                    }
+                )
+                NumberSetting(
+                    label = "Connect timeout (ms)",
+                    value = settings.connectTimeoutMs,
+                    min = 1000,
+                    max = 300000,
+                    onChange = { value ->
+                        viewModel.updateSettings { it.copy(connectTimeoutMs = value) }
+                    }
+                )
+                SwitchRow(
+                    label = "Auto-retry failed connections every 5 s",
+                    checked = settings.autoReconnect,
+                    onCheckedChange = { value ->
+                        viewModel.updateSettings { it.copy(autoReconnect = value) }
+                    }
+                )
+                Text(
+                    "Pacing, timeouts, concurrency, listen port, and auto-retry " +
+                        "apply on the next Connect or Reconnect. Compression is not " +
+                        "supported by the wire protocol and remains disabled.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun NumberSetting(
+    label: String,
+    value: Int,
+    min: Int,
+    max: Int,
+    onChange: (Int) -> Unit
+) {
+    var text by remember(value) { mutableStateOf(value.toString()) }
+    OutlinedTextField(
+        value = text,
+        onValueChange = { updated ->
+            text = updated.filter { it.isDigit() }.take(7)
+            val parsed = text.toIntOrNull()
+            if (parsed != null && parsed in min..max) {
+                onChange(parsed)
+            }
+        },
+        label = { Text(label) },
+        supportingText = { Text("$min - $max") },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        modifier = Modifier.fillMaxWidth()
+    )
+}
+
+@Composable
+private fun SwitchRow(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, modifier = Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
+private fun InfoRow(label: String, value: String) {
+    Row(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f)
+        )
+        Text(
+            value,
+            style = MaterialTheme.typography.bodyMedium,
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(1.4f)
+        )
+    }
+}
+
+private fun formatMs(value: Double): String =
+    String.format(Locale.US, "%.1f ms", value)
+
+private fun formatDuration(ms: Long): String {
+    if (ms <= 0) return "0 s"
+    val totalSeconds = ms / 1000
+    val hours = totalSeconds / 3600
+    val minutes = (totalSeconds % 3600) / 60
+    val seconds = totalSeconds % 60
+    return if (hours > 0) {
+        String.format(Locale.US, "%dh %02dm %02ds", hours, minutes, seconds)
+    } else {
+        String.format(Locale.US, "%dm %02ds", minutes, seconds)
+    }
+}

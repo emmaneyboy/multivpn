@@ -1,0 +1,51 @@
+name: test-go
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.x"
+          cache: true
+          cache-dependency-path: |
+            go.sum
+            third_party/dnstt/go.sum
+
+      - name: Check gofmt
+        run: |
+          unformatted="$(gofmt -l cmd internal pkg integration)"
+          if [ -n "$unformatted" ]; then
+            echo "The following files are not gofmt-formatted:" >&2
+            echo "$unformatted" >&2
+            exit 1
+          fi
+
+      - name: Check go.mod/go.sum consistency
+        run: |
+          go mod tidy
+          git diff --exit-code -- go.mod go.sum
+          (cd tools/gomobile && go mod tidy && git diff --exit-code -- go.mod go.sum)
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go test
+        run: go test ./... -count=1 -timeout 180s
+
+      - name: go test -race
+        run: go test -race ./... -count=1 -timeout 300s

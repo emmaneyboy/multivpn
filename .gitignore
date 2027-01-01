@@ -1,0 +1,22 @@
+# Go build outputs
+*.exe
+*.test
+*.out
+/bin/
+/dist/
+
+# Android / Gradle generated outputs
+.gradle/
+app/build/
+build/
+local.properties
+app/libs/*.aar
+app/libs/*.jar
+*.jks
+*.keystore
+
+# Local editor / OS files
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
