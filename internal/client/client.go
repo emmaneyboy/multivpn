@@ -105,6 +105,17 @@ func (c *Client) checkOpen() error {
 	return nil
 }
 
+// ExchangeDNS resolves an opaque DNS wire query through the configured
+// resolver pool. The Android VPN data plane uses it for user DNS queries
+// intercepted from the TUN interface; the same resolvers also carry the dnstt
+// tunnel itself and health/cooldown tracking is shared.
+func (c *Client) ExchangeDNS(ctx context.Context, query []byte) ([]byte, error) {
+	if err := c.checkOpen(); err != nil {
+		return nil, err
+	}
+	return c.pool.Exchange(ctx, query)
+}
+
 // ResolverHealth returns a snapshot of resolver latency, success rate,
 // timeouts, consecutive failures, and cooldowns.
 func (c *Client) ResolverHealth() map[string]dnsx.Health {

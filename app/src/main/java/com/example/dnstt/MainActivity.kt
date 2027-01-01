@@ -23,7 +23,7 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
-            viewModel.startTunnelService()
+            viewModel.startTunnel()
         } else {
             viewModel.reportMessage("VPN permission denied")
         }
@@ -52,14 +52,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun requestStartTunnel() {
-        val current = viewModel.settings.value
-        if (current.routeMode == "full" || current.routeMode == "split") {
-            val prepareIntent = VpnService.prepare(this)
-            if (prepareIntent != null) {
-                vpnPermissionLauncher.launch(prepareIntent)
-                return
-            }
+        val prepareIntent = VpnService.prepare(this)
+        if (prepareIntent != null) {
+            vpnPermissionLauncher.launch(prepareIntent)
+            return
         }
-        viewModel.startTunnelService()
+        viewModel.startTunnel()
     }
 }

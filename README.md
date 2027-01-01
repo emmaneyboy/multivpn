@@ -31,16 +31,25 @@ patches, API, dependencies, and compatibility details, and
   bounded send/response queues with drop counters, per-exchange timeouts,
   optional fixed interval pacing, and optional client-side AIMD adaptive
   pacing. No claim of multipath, 72 lanes, 0-RTT, FEC, BBR, or new crypto.
+- **Userspace VPN data plane** (`internal/vpn`, `internal/socks5`): reads
+  IPv4/IPv6 packets from the Android TUN descriptor, terminates outbound TCP
+  connections, opens one smux stream per connection with a SOCKS5 CONNECT
+  request (optional RFC 1929 username/password), and serves IPv4/IPv6 DNS over
+  UDP and TCP through the configured resolver pool. TUN ownership and shutdown
+  are explicit and idempotent.
 - **Embedding API and CLI** (`pkg/api`, `cmd/dnstt-go`): `Handle` with
   configure/start/stop/close, state/stats/resolver-health/log JSON, bounded
-  log ring, bridge streams, and a bounded local TCP forwarder; CLI diagnostic
-  and forwarding client with upstream-compatible `-udp`, `-doh`, `-dot`,
-  `-pubkey`, `-pubkey-file`, domain and local-listener usage.
-- **Android app** (`app/`): Kotlin + Jetpack Compose + Material 3 + MVVM +
-  `VpnService` foreground lifecycle host, gomobile ARM64 AAR integration, and
-  screens for Dashboard, Connection controls, Server configuration, DNS
-  resolver management, Connection statistics, Logs, and Settings. Debug and
-  release APK builds; release signing via GitHub secrets.
+  log ring, bridge streams, `StartTun(fd, mtu)` + `SetVpnSocks5Auth`, and a
+  bounded local TCP forwarder; CLI diagnostic and forwarding client with
+  upstream-compatible `-udp`, `-doh`, `-dot`, `-pubkey`, `-pubkey-file`, domain
+  and local-listener usage.
+- **Android full-device VPN app** (`app/`): Kotlin + Jetpack Compose + Material
+  3 + MVVM + `VpnService`. The foreground service establishes a TUN interface
+  only after the dnstt handshake succeeds, with virtual DNS servers, full or
+  split routing, LAN bypass, per-app split policy, and SOCKS5 upstream auth.
+  Screens: Home connection dashboard, Profiles, Settings (Server/DNS/Routing/
+  Engine), and Status (statistics/resolver health/logs). Debug and release APK
+  builds; release signing via GitHub secrets.
 - **Tests, fuzz targets, benchmarks** (`internal/**`, `integration/`):
   deterministic fake UDP/TCP/DoT/DoH servers, malformed/truncated response tests,
   timeout/cancellation/reconnect/clean shutdown tests, fuzz functions for
@@ -52,23 +61,35 @@ patches, API, dependencies, and compatibility details, and
 
 ## Known limitations / not implemented
 
-- **No full-device Android VPN data plane.** The Android app runs in **local
-  TCP forwarder (proxy) mode**: `DnsttVpnService` owns foreground lifecycle but
-  does not call `VpnService.Builder.establish()` because no userspace TCP/IP
-  stack is bundled yet. Connections to `127.0.0.1:<listen port>` are forwarded
-  through the tunnel to the upstream TCP service configured on
-  `dnstt-server`. The UI states this explicitly and does not claim VPN
-  protection. See `docs/android.md` for the future TUN/fd/routes/DNS design.
+- **VPN data plane carries TCP and DNS only.** Because dnstt multiplexes TCP
+  streams, the Android VPN forwards TCP connections (through SOCKS5 CONNECT)
+  and answers UDP/TCP DNS queries through the configured resolver pool. Other
+  UDP traffic (QUIC/HTTP3, VoIP, games, etc.) and ICMP are dropped, and
+  fragmented IPv4 packets are not reassembled.
+- **Unmodified dnstt-server needs a SOCKS5 upstream for full-device VPN.**
+  `dnstt-server` forwards every smux stream to its single configured TCP
+  upstream address. Point it at a SOCKS5 proxy (for example
+  `127.0.0.1:1080`); the app sends SOCKS5 CONNECT for each app connection.
+  The CLI local-forwarder mode remains available for forwarding to a single
+  fixed TCP service without SOCKS5.
+- **DNS is resolved locally by the app engine, not forwarded through the
+  tunnel.** App DNS queries sent to the VPN's virtual DNS servers (or any UDP
+  port 53) use the same configured recursive/DoT/DoH resolver pool that
+  carries dnstt. TCP DNS to the virtual DNS server is served locally; TCP to
+  other destinations (including port 53) is proxied via SOCKS5.
 - **Android ABI is `arm64-v8a` only** initially.
 - **Embedded client does not use uTLS ClientHello camouflage** for DoT/DoH
   (standard Go TLS/HTTP is used); wire-level dnstt compatibility is unchanged.
-- **No HTTP(S) proxy support** in embedding/Android transports.
+- **No HTTP(S) proxy support** in embedding/Android transport setup.
 - **No silent reconnection after a dropped established session**; failed
   connection attempts can auto-retry every 5 seconds when enabled, and the UI
-  offers Reconnect. This is documented rather than hidden.
-- The Android Gradle/APK build was not run in the local environment (no
-  JDK/Gradle/Android SDK installed there); it is fully scripted in GitHub
-  Actions, which verifies `lib/arm64-v8a/libgojni.so` inside the AAR and APKs.
+  offers Reconnect. Changing settings or routing while connected requires a
+  reconnect.
+- **Split app selection uses package names** typed as a comma/newline list; no
+  installed-app picker yet. Android excludes this app from the VPN so resolver
+  bootstrap traffic never loops.
+- The Android Gradle/APK/Go builds are validated in GitHub Actions; local
+  device code execution/builds were not used for this change.
 - Upstream itself only supports UDP, DoT, and DoH resolver modes; DNS over TCP
   is an additional managed transport in this client but does not change any
   dnstt wire message.
@@ -84,8 +105,10 @@ patches, API, dependencies, and compatibility details, and
 | `internal/protocol/` | `Adapter`, `SessionAdapter`, `UpstreamAdapter`, bounded async `packetConn`, stats, validation. |
 | `internal/dns/` | Resolver pool health/failover and UDP/TCP/DoT/DoH managed transports. |
 | `internal/scheduler/` | Fixed pacer, bounded concurrency queue, AIMD adaptive pacer. |
-| `internal/client/` | Client orchestration and resolver management. |
-| `pkg/api/` | gomobile-compatible `Handle` API, log ring, bridge streams, local TCP forwarder. |
+| `internal/client/` | Client orchestration and resolver management, plus shared DNS exchange for the VPN data plane. |
+| `internal/vpn/` | Userspace TUN data plane: IPv4/IPv6 packet parsing, TCP state machine, TCP-to-SOCKS5 stream mapping, DNS over UDP/TCP. |
+| `internal/socks5/` | RFC 1928/1929 SOCKS5 CONNECT client used per tunneled TCP stream. |
+| `pkg/api/` | gomobile-compatible `Handle` API, log ring, bridge streams, TUN attachment (`StartTun`), and local TCP forwarder. |
 | `cmd/dnstt-go/` | Diagnostic/forwarding CLI. |
 | `integration/` | Unmodified-server interoperability tests and Go/upstream comparison benchmarks. |
 | `app/` | Android Kotlin/Compose project and native AAR integration point (`app/libs/dnstt.aar`, generated). |
@@ -154,12 +177,16 @@ _ = addr
 
 `Handle` methods are gomobile-compatible (scalars/strings/bools/byte slices,
 JSON strings, errors); `NewHandle()` + `Configure(...)` +
-`SetConnectTimeoutMs(...)` are used by Android instead of the Go-only
-`Options` struct. `StatsJSON()`, `ResolverHealthJSON()`, and `LogsJSON()`
+`SetConnectTimeoutMs(...)` + `SetVpnSocks5Auth(...)` are used by Android
+instead of the Go-only `Options` struct. After `Start()` succeeds, Android
+detaches the `VpnService` TUN descriptor and calls `StartTun(fd, mtu)`; the
+handle takes ownership of `fd` on every return path and closes it on `Stop` or
+`Close`. `StartLocalListener`/`StopLocalListener` remain available for the CLI
+and desktop use. `StatsJSON()`, `ResolverHealthJSON()`, and `LogsJSON()`
 expose counters/health/logs; `AddResolver`, `RemoveResolver`, and
 `ResetResolverHealth` manage the live pool; `OpenStream`/`ReadStream`/
-`WriteStream`/`CloseStream` expose bounded bridge streams for future JNI/netstack
-integration. Logs never contain private keys, payloads, credentials, or DNS
+`WriteStream`/`CloseStream` expose bounded bridge streams for JNI/custom
+integrations. Logs never contain private keys, payloads, credentials, or DNS
 message contents.
 
 ## Android build and usage
@@ -174,21 +201,35 @@ gradle --no-daemon :app:assembleDebug :app:assembleRelease
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
+On the server, run `dnstt-server` with its final upstream argument pointing at
+a SOCKS5 proxy, for example:
+
+```bash
+# SOCKS5 proxy listening on 127.0.0.1:1080 (unmodified dnstt-server)
+dnstt-server -udp :5300 -privkey-file server.key t.example.com 127.0.0.1:1080
+```
+
 On the device:
 
-1. Open **dnstt tunnel**.
-2. On **Server**, enter the tunnel domain and server public key (64 hex).
-3. On **DNS**, add one or more recursive resolvers (UDP/TCP/DoT/DoH).
-4. Adjust **Settings** (listen port, concurrency, timeouts, pacing, auto-retry).
-5. On **Dashboard** or **Connection**, press **Start tunnel** / **Reconnect**.
-6. Forward traffic: `adb forward tcp:7000 tcp:7000` from a desktop, then
-   connect to the forwarded local port; the connection is carried through the
-   tunnel to the server's configured upstream TCP service. Or connect an
-   on-device app to `127.0.0.1:7000`.
+1. Open **dnstt VPN**.
+2. On **Settings → Server**, enter the tunnel domain, the 64-hex server public
+   key, and optional SOCKS5 username/password if the proxy requires RFC 1929
+   authentication.
+3. On **Settings → DNS**, add one or more recursive resolvers (host[:port],
+   UDP/TCP/DoT/DoH).
+4. Optionally configure **Settings → Routing** (all traffic, or split tunnel
+   with app/CIDR policy and LAN bypass) and **Settings → Engine** (concurrency,
+   timeouts, pacing, auto-retry).
+5. On **Home**, press **Connect** and grant Android's VPN permission. The TUN
+   interface is established only after the dnstt handshake succeeds.
+6. Use the device normally: TCP connections are carried as SOCKS5 CONNECT
+   streams through the tunnel, and DNS queries are answered through the
+   configured resolver pool. **Profiles** saves/loads configurations, and
+   **Status** shows statistics, resolver health, and logs.
 
-The UI reports phase, errors, local listener address, statistics, resolver
-health, and bounded diagnostic logs. **This is proxy mode, not full-device TUN
-VPN**; see `docs/android.md`.
+The UI reports phase, errors, VPN interface state, statistics, resolver
+health, and bounded diagnostic logs. Non-DNS UDP is dropped; see
+`docs/android.md` for the full data-plane design and limitations.
 
 ### GitHub repository configuration
 
@@ -223,39 +264,22 @@ The integration tests build the unmodified upstream `dnstt-server` and
 `dnstt-client` from `third_party/dnstt` and start local echo/upstream
 processes; they require only a Go toolchain and localhost networking.
 
-### Local validation results in this environment
+### Validation workflow
 
-Local environment: Windows, Go 1.27.1; no JDK/Gradle/Android SDK and no C
-compiler (`gcc`/`clang` missing).
+No build/test commands were run on the local device for this change. GitHub
+Actions is the source of truth:
 
-- `go build ./...` — pass.
-- `go test ./... -count=1` — pass across all packages including `integration`
-  (unmodified upstream server interop).
-- `go vet ./...` — pass.
-- `gofmt -l cmd internal pkg integration` — empty.
-- `go test -race ./...` — **not runnable locally** because `-race` requires
-  cgo and no C compiler is installed on this Windows host; the CI workflow
-  runs it on Linux (`ubuntu-latest`, default cgo enabled).
-- `gobind -lang=java -javapkg=com.dnsttgo ./pkg/api` — generated the Java
-  binding layout used by Kotlin (`com.dnsttgo.api.Api` and
-  `com.dnsttgo.api.Handle` with the expected lower-camel method names and
-  `long` numeric parameters).
-- `GOOS=android GOARCH=arm64 CGO_ENABLED=0 go build example.com/dnstt-go/pkg/api`
-  (from `tools/gomobile`) — pass, verifying the bound package and its
-  dependencies compile for Android/ARM64.
-- `go test ./internal/dns -run '^$' -fuzz ... -fuzztime=3s` for
-  `FuzzNormalizeResolver` and `FuzzIsTruncated` — pass.
-- Short comparison benchmark (`-benchtime=10x`) against the unmodified upstream
-  client under identical local server/echo/UDP conditions (one new forwarded
-  TCP connection + 512-byte echo round trip):
-  `BenchmarkTunnelEchoGo-4 ≈ 162 ms/op` vs
-  `BenchmarkTunnelEchoUpstreamClient-4 ≈ 52 ms/op` (10 samples, cold build
-  included in total wall time; measure longer with `-benchtime=1s` for stable
-  figures). The upstream client has less per-connection overhead; both use the
-  same unmodified server and wire protocol.
-- Android/Gradle APK build was not run locally (no JDK/Gradle/Android SDK);
-  CI workflows install the toolchain, build the ARM64 AAR, run Gradle, and
-  verify `lib/arm64-v8a/libgojni.so` inside the APK.
+- `.github/workflows/test-go.yml` runs `gofmt` checks, verifies
+  `go mod tidy` produces no `go.mod`/`go.sum` diff, runs `go vet ./...`,
+  `go test ./...`, and `go test -race ./...` on Go 1.27.x.
+- `.github/workflows/build-android.yml` builds `app/libs/dnstt.aar` with the
+  pinned gomobile toolchain for `android/arm64`, then runs Gradle for debug and
+  release APKs and asserts `lib/arm64-v8a/libgojni.so` is packaged.
+- `.github/workflows/release.yml` builds and signs tagged releases from the
+  same AAR/APK pipeline.
+
+No new Go module dependencies were added for the VPN data plane (standard
+library only), so `go.mod`/`go.sum` execution requirements are unchanged.
 
 ## License notes
 

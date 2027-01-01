@@ -4,7 +4,6 @@ import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
@@ -18,13 +17,11 @@ data class AppSettings(
     val adaptivePacing: Boolean = false,
     val queryTimeoutMs: Int = 20000,
     val connectTimeoutMs: Int = 30000,
-    val listenPort: Int = 7000,
     val autoReconnect: Boolean = true,
-    val authMode: String = "none",
-    val username: String = "",
-    val password: String = "",
-    val authToken: String = "",
-    val clientKey: String = "",
+    // Optional RFC 1929 credentials for the SOCKS5 proxy running behind
+    // dnstt-server's upstream address.
+    val socksUsername: String = "",
+    val socksPassword: String = "",
     val routeMode: String = "full",
     val splitMode: String = "exclude",
     val splitApps: String = "",
@@ -34,7 +31,7 @@ data class AppSettings(
 
 enum class ClonePreset(val label: String) {
     EXACT("Exact copy"),
-    FULL_ROUTE("Full route"),
+    FULL_ROUTE("All traffic"),
     SPLIT_BYPASS_LAN("Split (bypass LAN)"),
     HIGH_CONCURRENCY("High concurrency"),
     CONSERVATIVE("Conservative");
@@ -71,6 +68,11 @@ class SettingsStore(context: Context) {
     private val _activeProfileId = MutableStateFlow(prefs.getString("activeProfileId", "") ?: "")
     val activeProfileId: StateFlow<String> = _activeProfileId.asStateFlow()
 
+    private fun readRouteMode(): String {
+        val raw = prefs.getString("routeMode", "full") ?: "full"
+        return if (raw == "split") "split" else "full"
+    }
+
     private fun load(): AppSettings = AppSettings(
         domain = prefs.getString("domain", "") ?: "",
         publicKey = prefs.getString("publicKey", "") ?: "",
@@ -80,14 +82,10 @@ class SettingsStore(context: Context) {
         adaptivePacing = prefs.getBoolean("adaptivePacing", false),
         queryTimeoutMs = prefs.getInt("queryTimeoutMs", 20000),
         connectTimeoutMs = prefs.getInt("connectTimeoutMs", 30000),
-        listenPort = prefs.getInt("listenPort", 7000),
         autoReconnect = prefs.getBoolean("autoReconnect", true),
-        authMode = prefs.getString("authMode", "none") ?: "none",
-        username = prefs.getString("username", "") ?: "",
-        password = prefs.getString("password", "") ?: "",
-        authToken = prefs.getString("authToken", "") ?: "",
-        clientKey = prefs.getString("clientKey", "") ?: "",
-        routeMode = prefs.getString("routeMode", "full") ?: "full",
+        socksUsername = prefs.getString("socksUsername", prefs.getString("username", "")) ?: "",
+        socksPassword = prefs.getString("socksPassword", prefs.getString("password", "")) ?: "",
+        routeMode = readRouteMode(),
         splitMode = prefs.getString("splitMode", "exclude") ?: "exclude",
         splitApps = prefs.getString("splitApps", "") ?: "",
         splitCidrs = prefs.getString("splitCidrs", "") ?: "",
@@ -110,13 +108,9 @@ class SettingsStore(context: Context) {
             .putBoolean("adaptivePacing", next.adaptivePacing)
             .putInt("queryTimeoutMs", next.queryTimeoutMs)
             .putInt("connectTimeoutMs", next.connectTimeoutMs)
-            .putInt("listenPort", next.listenPort)
             .putBoolean("autoReconnect", next.autoReconnect)
-            .putString("authMode", next.authMode)
-            .putString("username", next.username)
-            .putString("password", next.password)
-            .putString("authToken", next.authToken)
-            .putString("clientKey", next.clientKey)
+            .putString("socksUsername", next.socksUsername)
+            .putString("socksPassword", next.socksPassword)
             .putString("routeMode", next.routeMode)
             .putString("splitMode", next.splitMode)
             .putString("splitApps", next.splitApps)
@@ -124,6 +118,29 @@ class SettingsStore(context: Context) {
             .putBoolean("bypassLan", next.bypassLan)
             .apply()
         _settings.value = next
+    }
+
+    private fun parseSettings(obj: JSONObject?): AppSettings {
+        val s = obj ?: JSONObject()
+        val route = s.optString("routeMode", "full")
+        return AppSettings(
+            domain = s.optString("domain", ""),
+            publicKey = s.optString("publicKey", ""),
+            resolvers = s.optString("resolvers", "1.1.1.1, 8.8.8.8"),
+            maxOutstanding = s.optInt("maxOutstanding", 16),
+            queryIntervalMs = s.optInt("queryIntervalMs", 0),
+            adaptivePacing = s.optBoolean("adaptivePacing", false),
+            queryTimeoutMs = s.optInt("queryTimeoutMs", 20000),
+            connectTimeoutMs = s.optInt("connectTimeoutMs", 30000),
+            autoReconnect = s.optBoolean("autoReconnect", true),
+            socksUsername = s.optString("socksUsername", s.optString("username", "")),
+            socksPassword = s.optString("socksPassword", s.optString("password", "")),
+            routeMode = if (route == "split") "split" else "full",
+            splitMode = s.optString("splitMode", "exclude"),
+            splitApps = s.optString("splitApps", ""),
+            splitCidrs = s.optString("splitCidrs", ""),
+            bypassLan = s.optBoolean("bypassLan", true)
+        )
     }
 
     private fun loadProfiles(): List<TunnelProfile> {
@@ -136,34 +153,12 @@ class SettingsStore(context: Context) {
                     val id = obj.optString("id").ifBlank { UUID.randomUUID().toString() }
                     val name = obj.optString("name").ifBlank { "Profile ${i + 1}" }
                     val clonedFrom = obj.optString("clonedFrom", "")
-                    val s = obj.optJSONObject("settings") ?: JSONObject()
                     add(
                         TunnelProfile(
                             id = id,
                             name = name,
                             clonedFrom = clonedFrom,
-                            settings = AppSettings(
-                                domain = s.optString("domain", ""),
-                                publicKey = s.optString("publicKey", ""),
-                                resolvers = s.optString("resolvers", "1.1.1.1, 8.8.8.8"),
-                                maxOutstanding = s.optInt("maxOutstanding", 16),
-                                queryIntervalMs = s.optInt("queryIntervalMs", 0),
-                                adaptivePacing = s.optBoolean("adaptivePacing", false),
-                                queryTimeoutMs = s.optInt("queryTimeoutMs", 20000),
-                                connectTimeoutMs = s.optInt("connectTimeoutMs", 30000),
-                                listenPort = s.optInt("listenPort", 7000),
-                                autoReconnect = s.optBoolean("autoReconnect", true),
-                                authMode = s.optString("authMode", "none"),
-                                username = s.optString("username", ""),
-                                password = s.optString("password", ""),
-                                authToken = s.optString("authToken", ""),
-                                clientKey = s.optString("clientKey", ""),
-                                routeMode = s.optString("routeMode", "full"),
-                                splitMode = s.optString("splitMode", "exclude"),
-                                splitApps = s.optString("splitApps", ""),
-                                splitCidrs = s.optString("splitCidrs", ""),
-                                bypassLan = s.optBoolean("bypassLan", true)
-                            )
+                            settings = parseSettings(obj.optJSONObject("settings"))
                         )
                     )
                 }
@@ -171,37 +166,33 @@ class SettingsStore(context: Context) {
         }.getOrDefault(emptyList())
     }
 
+    private fun settingsJson(s: AppSettings): JSONObject = JSONObject()
+        .put("domain", s.domain)
+        .put("publicKey", s.publicKey)
+        .put("resolvers", s.resolvers)
+        .put("maxOutstanding", s.maxOutstanding)
+        .put("queryIntervalMs", s.queryIntervalMs)
+        .put("adaptivePacing", s.adaptivePacing)
+        .put("queryTimeoutMs", s.queryTimeoutMs)
+        .put("connectTimeoutMs", s.connectTimeoutMs)
+        .put("autoReconnect", s.autoReconnect)
+        .put("socksUsername", s.socksUsername)
+        .put("socksPassword", s.socksPassword)
+        .put("routeMode", s.routeMode)
+        .put("splitMode", s.splitMode)
+        .put("splitApps", s.splitApps)
+        .put("splitCidrs", s.splitCidrs)
+        .put("bypassLan", s.bypassLan)
+
     private fun persistProfiles(list: List<TunnelProfile>, activeId: String = _activeProfileId.value) {
         val arr = JSONArray()
         for (p in list) {
-            val s = p.settings
-            val sObj = JSONObject()
-                .put("domain", s.domain)
-                .put("publicKey", s.publicKey)
-                .put("resolvers", s.resolvers)
-                .put("maxOutstanding", s.maxOutstanding)
-                .put("queryIntervalMs", s.queryIntervalMs)
-                .put("adaptivePacing", s.adaptivePacing)
-                .put("queryTimeoutMs", s.queryTimeoutMs)
-                .put("connectTimeoutMs", s.connectTimeoutMs)
-                .put("listenPort", s.listenPort)
-                .put("autoReconnect", s.autoReconnect)
-                .put("authMode", s.authMode)
-                .put("username", s.username)
-                .put("password", s.password)
-                .put("authToken", s.authToken)
-                .put("clientKey", s.clientKey)
-                .put("routeMode", s.routeMode)
-                .put("splitMode", s.splitMode)
-                .put("splitApps", s.splitApps)
-                .put("splitCidrs", s.splitCidrs)
-                .put("bypassLan", s.bypassLan)
             arr.put(
                 JSONObject()
                     .put("id", p.id)
                     .put("name", p.name)
                     .put("clonedFrom", p.clonedFrom)
-                    .put("settings", sObj)
+                    .put("settings", settingsJson(p.settings))
             )
         }
         prefs.edit()

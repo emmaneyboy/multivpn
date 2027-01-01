@@ -6,6 +6,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import com.example.dnstt.data.AppSettings
 import com.example.dnstt.data.ClonePreset
+import com.example.dnstt.data.SettingsStore
 import com.example.dnstt.data.TunnelProfile
 import com.example.dnstt.service.DnsttVpnService
 import com.example.dnstt.tunnel.TunnelManager
@@ -73,25 +74,39 @@ class DnsttViewModel(application: Application) : AndroidViewModel(application) {
         _actionMessage.value = message
     }
 
-    fun startTunnel() {
-        val current = settings.value
+    private fun validationError(current: AppSettings): String? {
         if (current.domain.isBlank() || current.publicKey.isBlank() ||
             current.resolvers.isBlank()
         ) {
-            _actionMessage.value =
-                "Enter a tunnel domain, server public key, and at least one DNS resolver first."
+            return "Enter a tunnel domain, server public key, and at least one DNS resolver first."
+        }
+        if ((current.socksUsername.isBlank()) != (current.socksPassword.isBlank())) {
+            return "Enter both SOCKS5 username and password, or leave both empty."
+        }
+        val cidrs = SettingsStore.splitEntries(current.splitCidrs)
+        if (current.routeMode == "split" && cidrs.isNotEmpty()) {
+            // Detailed CIDR validation happens when building the interface;
+            // reject obvious empty entries early.
+            if (cidrs.any { !it.contains('/') }) {
+                return "Split routes must use CIDR notation (for example 1.1.1.1/32)."
+            }
+        }
+        return null
+    }
+
+    fun startTunnel() {
+        val error = validationError(settings.value)
+        if (error != null) {
+            _actionMessage.value = error
             return
         }
         startTunnelService()
     }
 
     fun startTunnelService() {
-        val current = settings.value
-        if (current.domain.isBlank() || current.publicKey.isBlank() ||
-            current.resolvers.isBlank()
-        ) {
-            _actionMessage.value =
-                "Enter a tunnel domain, server public key, and at least one DNS resolver first."
+        val error = validationError(settings.value)
+        if (error != null) {
+            _actionMessage.value = error
             return
         }
         val app = getApplication<Application>()
@@ -109,13 +124,20 @@ class DnsttViewModel(application: Application) : AndroidViewModel(application) {
 
     fun stopTunnel() {
         val app = getApplication<Application>()
-        app.stopService(Intent(app, DnsttVpnService::class.java))
         manager.stop()
+        app.stopService(Intent(app, DnsttVpnService::class.java))
     }
 
     fun restartTunnel() {
-        stopTunnel()
-        startTunnel()
+        val error = validationError(settings.value)
+        if (error != null) {
+            _actionMessage.value = error
+            return
+        }
+        // Keep the foreground service alive while replacing the Go handle and
+        // TUN interface; startTunnelService() sends a fresh start command.
+        manager.stop()
+        startTunnelService()
     }
 
     fun addResolver(address: String): Boolean {

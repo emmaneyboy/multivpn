@@ -28,10 +28,10 @@
         </activity>
 
         <!--
-          VpnService is the Android-owned lifecycle host for the tunnel. This
-          build runs in local TCP forwarder (proxy) mode and does not call
-          VpnService.Builder.establish() until a userspace TCP/IP stack is
-          integrated; see docs/android.md.
+          VpnService owns the foreground lifecycle and establishes the Android
+          TUN interface after the dnstt handshake succeeds. The Go data plane
+          receives the detached TUN descriptor and forwards TCP and DNS
+          traffic through the tunnel.
         -->
         <service
             android:name=".service.DnsttVpnService"
@@ -43,7 +43,7 @@
             </intent-filter>
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="dnstt local tunnel proxy" />
+                android:value="dnstt full-device VPN tunnel" />
         </service>
     </application>
 

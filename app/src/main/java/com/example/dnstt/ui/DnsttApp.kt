@@ -1,5 +1,6 @@
 package com.example.dnstt.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,25 +12,37 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
@@ -37,33 +50,68 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.dnstt.data.AppSettings
-import com.example.dnstt.data.ClonePreset
-import com.example.dnstt.data.SettingsStore
-import com.example.dnstt.data.TunnelProfile
-import com.example.dnstt.tunnel.ResolverSnapshot
 import com.example.dnstt.tunnel.TunnelSnapshot
 import java.util.Locale
 
+private val LightColors = lightColorScheme(
+    primary = Color(0xFF006A60),
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFF9EF2E4),
+    onPrimaryContainer = Color(0xFF00201C),
+    secondary = Color(0xFF4A635F),
+    secondaryContainer = Color(0xFFCDE8E2),
+    onSecondaryContainer = Color(0xFF06201C),
+    tertiary = Color(0xFF436278),
+    background = Color(0xFFF5FAF8),
+    surface = Color(0xFFF5FAF8),
+    surfaceVariant = Color(0xFFDBE5E1),
+    onSurfaceVariant = Color(0xFF3F4946),
+    error = Color(0xFFBA1A1A),
+    errorContainer = Color(0xFFFFDAD6),
+    onErrorContainer = Color(0xFF410002),
+    outlineVariant = Color(0xFFBEC9C4)
+)
+
+private val DarkColors = darkColorScheme(
+    primary = Color(0xFF82D5C7),
+    onPrimary = Color(0xFF003730),
+    primaryContainer = Color(0xFF005048),
+    onPrimaryContainer = Color(0xFF9EF2E4),
+    secondary = Color(0xFFB1CCC6),
+    secondaryContainer = Color(0xFF334B47),
+    onSecondaryContainer = Color(0xFFCDE8E2),
+    tertiary = Color(0xFFABCBDF),
+    background = Color(0xFF101412),
+    surface = Color(0xFF101412),
+    surfaceVariant = Color(0xFF3F4946),
+    onSurfaceVariant = Color(0xFFBEC9C4),
+    error = Color(0xFFFFB4AB),
+    errorContainer = Color(0xFF93000A),
+    onErrorContainer = Color(0xFFFFDAD6),
+    outlineVariant = Color(0xFF3F4946)
+)
+
 @Composable
 fun DnsttTheme(content: @Composable () -> Unit) {
-    val dark = isSystemInDarkTheme()
     MaterialTheme(
-        colorScheme = if (dark) darkColorScheme() else lightColorScheme(),
+        colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors,
         content = content
     )
 }
+
+private data class NavItem(val label: String, val icon: ImageVector)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -76,25 +124,26 @@ fun DnsttApp(
     val activeProfileId by viewModel.activeProfileId.collectAsState()
     val snapshot by viewModel.snapshot.collectAsState()
     val message by viewModel.actionMessage.collectAsState()
-    var selectedTab by rememberSaveable { mutableStateOf(0) }
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     val activeProfile = profiles.firstOrNull { it.id == activeProfileId }
-    val modeLabel = when (settings.routeMode) {
-        "full" -> "Full route"
-        "split" -> "Split (${settings.splitMode})"
-        else -> "Proxy mode"
-    }
-    val navItems = listOf("Home", "Profiles", "Config", "Monitor")
+    val navItems = listOf(
+        NavItem("Home", Icons.Filled.Home),
+        NavItem("Profiles", Icons.Filled.List),
+        NavItem("Settings", Icons.Filled.Settings),
+        NavItem("Status", Icons.Filled.Info)
+    )
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
             NavigationBar {
-                navItems.forEachIndexed { index, label ->
+                navItems.forEachIndexed { index, item ->
                     NavigationBarItem(
                         selected = selectedTab == index,
                         onClick = { selectedTab = index },
-                        icon = { Text(label.take(1), style = MaterialTheme.typography.labelLarge) },
-                        label = { Text(label) }
+                        icon = { Icon(item.icon, contentDescription = item.label) },
+                        label = { Text(item.label) }
                     )
                 }
             }
@@ -104,58 +153,36 @@ fun DnsttApp(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .padding(horizontal = 16.dp, vertical = 10.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("dnstt tunnel", style = MaterialTheme.typography.titleLarge)
-                    Text(
-                        "${activeProfile?.name ?: "Custom config"} · $modeLabel",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Text(
-                    snapshot.phase.replaceFirstChar { it.uppercase() },
-                    style = MaterialTheme.typography.labelMedium,
-                    color = when (snapshot.phase) {
-                        "connected" -> MaterialTheme.colorScheme.primary
-                        "error" -> MaterialTheme.colorScheme.error
-                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                    }
-                )
-            }
-            Spacer(Modifier.height(10.dp))
             message?.let { msg ->
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                    )
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(msg, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                        TextButton(onClick = { viewModel.clearActionMessage() }) {
-                            Text("Dismiss")
-                        }
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
+                MessageBanner(msg, onDismiss = viewModel::clearActionMessage)
             }
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 when (selectedTab) {
-                    0 -> DashboardScreen(snapshot, settings, viewModel, onRequestStart)
-                    1 -> ProfilesScreen(profiles, activeProfileId, viewModel)
-                    2 -> ConfigScreen(settings, snapshot, viewModel)
-                    else -> MonitorScreen(snapshot, viewModel)
+                    0 -> HomeScreen(
+                        settings = settings,
+                        snapshot = snapshot,
+                        activeProfileName = activeProfile?.name,
+                        viewModel = viewModel,
+                        onRequestStart = onRequestStart,
+                        onOpenSettings = { selectedTab = 2 }
+                    )
+                    1 -> ProfilesScreen(
+                        profiles = profiles,
+                        activeProfileId = activeProfileId,
+                        settings = settings,
+                        viewModel = viewModel
+                    )
+                    2 -> SettingsScreen(
+                        settings = settings,
+                        snapshot = snapshot,
+                        activeProfileName = activeProfile?.name,
+                        viewModel = viewModel
+                    )
+                    else -> StatusScreen(
+                        snapshot = snapshot,
+                        viewModel = viewModel
+                    )
                 }
             }
         }
@@ -163,903 +190,434 @@ fun DnsttApp(
 }
 
 @Composable
-private fun ScreenColumn(content: @Composable ColumnScope.() -> Unit) {
+private fun MessageBanner(message: String, onDismiss: () -> Unit) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f).padding(vertical = 8.dp)
+            )
+            IconButton(onClick = onDismiss) {
+                Icon(Icons.Filled.Close, contentDescription = "Dismiss")
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeScreen(
+    settings: AppSettings,
+    snapshot: TunnelSnapshot,
+    activeProfileName: String?,
+    viewModel: DnsttViewModel,
+    onRequestStart: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    val connected = snapshot.phase == "connected" && snapshot.vpnActive
+    val configured = settings.domain.isNotBlank() &&
+        settings.publicKey.isNotBlank() &&
+        settings.resolvers.isNotBlank()
+
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        content = content
-    )
-}
-
-@Composable
-private fun PhaseCard(snapshot: TunnelSnapshot) {
-    val phase = snapshot.phase
-    val label = when (phase) {
-        "connected" -> "Connected"
-        "connecting" -> "Connecting..."
-        "error" -> "Error"
-        else -> "Stopped"
-    }
-    val container = when (phase) {
-        "connected" -> MaterialTheme.colorScheme.primaryContainer
-        "connecting" -> MaterialTheme.colorScheme.secondaryContainer
-        "error" -> MaterialTheme.colorScheme.errorContainer
-        else -> MaterialTheme.colorScheme.surfaceVariant
-    }
-    val content = when (phase) {
-        "connected" -> MaterialTheme.colorScheme.onPrimaryContainer
-        "connecting" -> MaterialTheme.colorScheme.onSecondaryContainer
-        "error" -> MaterialTheme.colorScheme.onErrorContainer
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
-    Card(colors = CardDefaults.cardColors(containerColor = container, contentColor = content)) {
-        Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-            Text(label, style = MaterialTheme.typography.titleLarge)
-            if (snapshot.error.isNotBlank()) {
-                Spacer(Modifier.height(4.dp))
-                Text(snapshot.error, style = MaterialTheme.typography.bodySmall)
-            }
-        }
-    }
-}
-
-@Composable
-private fun ControlButtons(
-    snapshot: TunnelSnapshot,
-    viewModel: DnsttViewModel,
-    onRequestStart: () -> Unit = { viewModel.startTunnel() }
-) {
-    val active = snapshot.phase == "connected" || snapshot.phase == "connecting"
-    Button(
-        onClick = onRequestStart,
-        enabled = !active,
-        modifier = Modifier.fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Text(if (snapshot.phase == "connecting") "Connecting..." else "Connect")
-    }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-        OutlinedButton(
-            onClick = { viewModel.restartTunnel() },
-            modifier = Modifier.weight(1f)
-        ) {
-            Text("Reconnect")
-        }
-        OutlinedButton(
-            onClick = { viewModel.stopTunnel() },
-            enabled = snapshot.phase != "stopped",
-            modifier = Modifier.weight(1f)
-        ) {
-            Text("Disconnect")
-        }
-    }
-}
-
-@Composable
-private fun DashboardScreen(
-    snapshot: TunnelSnapshot,
-    settings: AppSettings,
-    viewModel: DnsttViewModel,
-    onRequestStart: () -> Unit
-) {
-    val modeSummary = when (settings.routeMode) {
-        "full" -> if (settings.bypassLan) "Full route (LAN bypassed)" else "Full route (all traffic)"
-        "split" -> "Split tunnel (${settings.splitMode})"
-        else -> "Local TCP proxy mode"
-    }
-    ScreenColumn {
-        PhaseCard(snapshot)
-        ControlButtons(snapshot, viewModel, onRequestStart)
-        Card {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text("Session summary", style = MaterialTheme.typography.titleMedium)
-                InfoRow("Route mode", modeSummary)
-                InfoRow(
-                    "Domain",
-                    snapshot.domain.ifBlank {
-                        settings.domain.ifBlank { "not configured" }
-                    }
-                )
-                InfoRow(
-                    "Local listener",
-                    snapshot.listenAddress.ifBlank { "stopped" }
-                )
-                InfoRow("Uptime", formatDuration(snapshot.uptimeMs))
-                InfoRow("Active connections", snapshot.activeLocalConns.toString())
-                InfoRow("Active streams", snapshot.activeStreams.toString())
-                InfoRow(
-                    "DNS exchanges",
-                    "${snapshot.responsesReceived} / ${snapshot.queriesAttempted}"
-                )
-                InfoRow("Average DNS RTT", formatMs(snapshot.avgRttMs))
-            }
-        }
-        Card {
-            Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                Text("Mode & forwarding note", style = MaterialTheme.typography.titleSmall)
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "Full route and split-tunnel modes establish an Android VpnService TUN " +
-                        "interface with your configured routes and per-app rules (always excluding " +
-                        "this app to prevent DNS loops). The local TCP forwarder on " +
-                        "127.0.0.1:${settings.listenPort} remains active alongside it.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ConfigScreen(
-    settings: AppSettings,
-    snapshot: TunnelSnapshot,
-    viewModel: DnsttViewModel
-) {
-    var subTab by rememberSaveable { mutableStateOf(0) }
-    val subTabs = listOf("Server", "DNS", "Routing & Engine")
-    Column(modifier = Modifier.fillMaxSize()) {
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            itemsIndexed(subTabs) { idx, label ->
-                FilterChip(
-                    selected = subTab == idx,
-                    onClick = { subTab = idx },
-                    label = { Text(label) }
-                )
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            when (subTab) {
-                0 -> ServerScreen(settings, viewModel)
-                1 -> ResolverScreen(settings, snapshot, viewModel)
-                else -> SettingsScreen(settings, viewModel)
-            }
-        }
-    }
-}
-
-@Composable
-private fun MonitorScreen(
-    snapshot: TunnelSnapshot,
-    viewModel: DnsttViewModel
-) {
-    var subTab by rememberSaveable { mutableStateOf(0) }
-    val subTabs = listOf("Stats", "Logs")
-    Column(modifier = Modifier.fillMaxSize()) {
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            itemsIndexed(subTabs) { idx, label ->
-                FilterChip(
-                    selected = subTab == idx,
-                    onClick = { subTab = idx },
-                    label = { Text(label) }
-                )
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            when (subTab) {
-                0 -> StatsScreen(snapshot)
-                else -> LogsScreen(snapshot, viewModel)
-            }
-        }
-    }
-}
-
-@Composable
-private fun ConnectionScreen(snapshot: TunnelSnapshot, viewModel: DnsttViewModel) {
-    ScreenColumn {
-        PhaseCard(snapshot)
-        Card {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text("Connection controls", style = MaterialTheme.typography.titleMedium)
-                InfoRow("Phase", snapshot.phase)
-                InfoRow("Local address", snapshot.listenAddress.ifBlank { "not listening" })
-                InfoRow("Active local connections", snapshot.activeLocalConns.toString())
-                InfoRow("Active tunnel streams", snapshot.activeStreams.toString())
-                InfoRow("Connected since", snapshot.connectedAt.ifBlank { "-" })
-            }
-        }
-        ControlButtons(snapshot, viewModel)
-        Card {
-            Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                Text("Forwarding traffic", style = MaterialTheme.typography.titleSmall)
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "Use adb forward tcp:<port> tcp:<port> to reach the on-device " +
-                        "loopback listener from a desktop, or connect a local app to " +
-                        "127.0.0.1:<port>. A new tunnel stream is opened for every TCP " +
-                        "connection and forwarded by dnstt-server to its configured " +
-                        "upstream TCP address. Multiple streams share one Noise/KCP " +
-                        "session; resolver failover is sequential, not multipath.",
-                    style = MaterialTheme.typography.bodySmall
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ProfilesScreen(
-    profiles: List<TunnelProfile>,
-    activeProfileId: String,
-    viewModel: DnsttViewModel
-) {
-    var newName by rememberSaveable { mutableStateOf("") }
-    var selectedPreset by remember { mutableStateOf(ClonePreset.EXACT) }
-    var editingId by remember { mutableStateOf<String?>(null) }
-    var editingName by remember { mutableStateOf("") }
-
-    ScreenColumn {
-        Card {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text("Profile management", style = MaterialTheme.typography.titleMedium)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = newName,
-                        onValueChange = { newName = it },
-                        label = { Text("New profile name") },
-                        placeholder = { Text("e.g. Work, Home, Backup") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Button(onClick = {
-                        viewModel.createProfile(newName)
-                        newName = ""
-                    }) {
-                        Text("Create")
-                    }
-                }
-                Text(
-                    "Quick clone preset (used when you tap Clone on any profile):",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    itemsIndexed(ClonePreset.entries) { _, preset ->
-                        FilterChip(
-                            selected = selectedPreset == preset,
-                            onClick = { selectedPreset = preset },
-                            label = { Text(preset.label) }
-                        )
-                    }
-                }
-            }
-        }
-        if (profiles.isEmpty()) {
-            Text(
-                "No saved profiles yet. Create one above to save your current settings.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        profiles.forEach { profile ->
-            val isActive = profile.id == activeProfileId
-            Card(
-                colors = CardDefaults.cardColors(
-                    containerColor = if (isActive) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceVariant
-                    }
-                )
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    if (editingId == profile.id) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedTextField(
-                                value = editingName,
-                                onValueChange = { editingName = it },
-                                label = { Text("Rename profile") },
-                                singleLine = true,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            TextButton(onClick = {
-                                viewModel.renameProfile(profile.id, editingName)
-                                editingId = null
-                            }) { Text("Save") }
-                            TextButton(onClick = { editingId = null }) { Text("Cancel") }
-                        }
-                    } else {
-                        Text(
-                            if (isActive) "${profile.name} (Active)" else profile.name,
-                            style = MaterialTheme.typography.titleSmall
-                        )
-                    }
-                    if (profile.clonedFrom.isNotBlank()) {
-                        Text(
-                            "Cloned from: ${profile.clonedFrom}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Text(
-                        "Domain: ${profile.settings.domain.ifBlank { "not set" }} · " +
-                            "Route: ${if (profile.settings.routeMode == "split") "Split (${profile.settings.splitMode})" else "Full"} · " +
-                            "Max: ${profile.settings.maxOutstanding}",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        item {
-                            OutlinedButton(onClick = { viewModel.activateProfile(profile.id) }) {
-                                Text("Load")
-                            }
-                        }
-                        item {
-                            OutlinedButton(onClick = { viewModel.saveCurrentToProfile(profile.id) }) {
-                                Text("Update")
-                            }
-                        }
-                        item {
-                            OutlinedButton(onClick = {
-                                editingId = profile.id
-                                editingName = profile.name
-                            }) {
-                                Text("Rename")
-                            }
-                        }
-                        item {
-                            OutlinedButton(onClick = {
-                                viewModel.cloneProfile(profile.id, selectedPreset)
-                            }) {
-                                Text("Clone")
-                            }
-                        }
-                        item {
-                            TextButton(onClick = { viewModel.deleteProfile(profile.id) }) {
-                                Text("Delete")
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ServerScreen(settings: AppSettings, viewModel: DnsttViewModel) {
-    ScreenColumn {
-        Card {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text("Server configuration", style = MaterialTheme.typography.titleMedium)
-                OutlinedTextField(
-                    value = settings.domain,
-                    onValueChange = { value ->
-                        viewModel.updateSettings { it.copy(domain = value) }
-                    },
-                    label = { Text("Tunnel domain") },
-                    supportingText = { Text("For example t.example.com") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = settings.publicKey,
-                    onValueChange = { value ->
-                        viewModel.updateSettings { it.copy(publicKey = value.trim()) }
-                    },
-                    label = { Text("Server public key (hex)") },
-                    supportingText = { Text("64 hex digits from dnstt-server -gen-key") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Text(
-                    "Domain and key changes apply on the next Connect or Reconnect.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-        Card {
-            val authModes = listOf("none", "auto", "password", "token", "pubkey", "socks5")
-            val activeMode = settings.authMode.ifBlank { "none" }
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text("Authentication (optional)", style = MaterialTheme.typography.titleMedium)
-                Text(
-                    "The server public key above authenticates the dnstt tunnel itself (Noise NK). " +
-                        "Use these fields only if your upstream service requires stream-level auth. " +
-                        "Auto uses password when supplied, otherwise token or client key.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    itemsIndexed(authModes) { _, mode ->
-                        FilterChip(
-                            selected = activeMode == mode,
-                            onClick = { viewModel.updateSettings { it.copy(authMode = mode) } },
-                            label = { Text(mode.replaceFirstChar { it.uppercase() }) }
-                        )
-                    }
-                }
-                if (activeMode != "none") {
-                    OutlinedTextField(
-                        value = settings.username,
-                        onValueChange = { value ->
-                            viewModel.updateSettings { it.copy(username = value) }
-                        },
-                        label = { Text("Username") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-                if (activeMode in listOf("auto", "password", "socks5")) {
-                    OutlinedTextField(
-                        value = settings.password,
-                        onValueChange = { value ->
-                            viewModel.updateSettings { it.copy(password = value) }
-                        },
-                        label = { Text("Password") },
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-                if (activeMode in listOf("auto", "token")) {
-                    OutlinedTextField(
-                        value = settings.authToken,
-                        onValueChange = { value ->
-                            viewModel.updateSettings { it.copy(authToken = value) }
-                        },
-                        label = { Text("Auth token") },
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-                if (activeMode in listOf("auto", "pubkey")) {
-                    OutlinedTextField(
-                        value = settings.clientKey,
-                        onValueChange = { value ->
-                            viewModel.updateSettings { it.copy(clientKey = value.trim()) }
-                        },
-                        label = { Text("Client key / credential") },
-                        supportingText = { Text("Optional fallback when no password is supplied") },
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            }
-        }
-        Button(onClick = { viewModel.restartTunnel() }, modifier = Modifier.fillMaxWidth()) {
-            Text("Apply and reconnect")
-        }
-    }
-}
-
-@Composable
-private fun ResolverScreen(
-    settings: AppSettings,
-    snapshot: TunnelSnapshot,
-    viewModel: DnsttViewModel
-) {
-    var newResolver by rememberSaveable { mutableStateOf("") }
-    val resolvers = SettingsStore.splitResolvers(settings.resolvers)
-    ScreenColumn {
-        Card {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text("DNS resolver management", style = MaterialTheme.typography.titleMedium)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = newResolver,
-                        onValueChange = { newResolver = it },
-                        label = { Text("Resolver") },
-                        placeholder = { Text("1.1.1.1, tls://host:853, https://...") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Button(onClick = {
-                        if (viewModel.addResolver(newResolver)) newResolver = ""
-                    }) {
-                        Text("Add")
-                    }
-                }
-                Text(
-                    "Supported forms: host[:port] (UDP with TCP fallback on truncation), " +
-                        "udp://, tcp://, tls:// / dot:// (DNS over TLS), and https:// " +
-                        "(DNS over HTTPS). Add/remove applies to the live pool while " +
-                        "connected and is persisted for the next connection.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                OutlinedButton(
-                    onClick = { viewModel.resetResolverHealth() },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Reset resolver health")
-                }
-            }
-        }
-        if (resolvers.isEmpty()) {
-            Text(
-                "No resolvers configured. Add at least one before connecting.",
-                color = MaterialTheme.colorScheme.error
-            )
-        }
-        resolvers.forEach { address ->
-            val health = snapshot.resolvers.firstOrNull { it.address == address }
-            ResolverCard(
-                address,
-                health,
-                onRemove = { viewModel.removeResolver(address) },
-                showRemove = true
-            )
-        }
-    }
-}
-
-@Composable
-private fun ResolverCard(
-    address: String,
-    health: ResolverSnapshot?,
-    onRemove: () -> Unit,
-    showRemove: Boolean = true
-) {
-    Card {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    address,
-                    style = MaterialTheme.typography.titleSmall,
-                    modifier = Modifier.weight(1f)
-                )
-                if (showRemove) {
-                    TextButton(onClick = onRemove) { Text("Remove") }
-                }
-            }
-            if (health == null) {
-                Text(
-                    "No traffic recorded yet",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            } else {
-                InfoRow("Successes", health.successes.toString())
-                InfoRow("Failures", health.failures.toString())
-                InfoRow("Timeouts", health.timeouts.toString())
-                InfoRow("Consecutive errors", health.consecutiveErrors.toString())
-                InfoRow(
-                    "Success rate",
-                    String.format(Locale.US, "%.0f%%", health.successRate * 100.0)
-                )
-                InfoRow("Last RTT", formatMs(health.lastRttMs))
-                InfoRow("Average RTT", formatMs(health.avgRttMs))
-                if (health.cooldownMs > 0) {
-                    InfoRow("Cooldown", "${health.cooldownMs} ms")
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun StatsScreen(snapshot: TunnelSnapshot) {
-    ScreenColumn {
-        Card {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text("Connection statistics", style = MaterialTheme.typography.titleMedium)
-                InfoRow("Phase", snapshot.phase)
-                InfoRow("Uptime", formatDuration(snapshot.uptimeMs))
-                InfoRow("Queries queued", snapshot.queriesQueued.toString())
-                InfoRow("Queries attempted", snapshot.queriesAttempted.toString())
-                InfoRow("Responses received", snapshot.responsesReceived.toString())
-                InfoRow("Exchange errors", snapshot.exchangeErrors.toString())
-                InfoRow("DNS timeouts", snapshot.timeouts.toString())
-                InfoRow("Query queue drops", snapshot.queueDropped.toString())
-                InfoRow("Response queue drops", snapshot.responseDropped.toString())
-                HorizontalDivider(Modifier.padding(vertical = 4.dp))
-                InfoRow("Opaque query bytes", snapshot.bytesQuery.toString())
-                InfoRow("Opaque response bytes", snapshot.bytesResponse.toString())
-                InfoRow("Last DNS RTT", formatMs(snapshot.lastRttMs))
-                InfoRow("Average DNS RTT", formatMs(snapshot.avgRttMs))
-                InfoRow("Adaptive pacer interval", formatMs(snapshot.pacerIntervalMs))
-                InfoRow("Max in-flight exchanges", snapshot.maxInFlight.toString())
-                InfoRow("Active tunnel streams", snapshot.activeStreams.toString())
-                InfoRow("Active local connections", snapshot.activeLocalConns.toString())
-            }
-        }
-        Text("Resolver health", style = MaterialTheme.typography.titleMedium)
-        if (snapshot.resolvers.isEmpty()) {
-            Text(
-                "No resolver exchanges recorded yet.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        snapshot.resolvers.forEach { health ->
-            ResolverCard(health.address, health, onRemove = {}, showRemove = false)
-        }
-    }
-}
-
-@Composable
-private fun LogsScreen(snapshot: TunnelSnapshot, viewModel: DnsttViewModel) {
-    ScreenColumn {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                "Diagnostic logs (${snapshot.logs.size})",
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.weight(1f)
-            )
-            TextButton(onClick = { viewModel.refresh() }) { Text("Refresh") }
-            TextButton(onClick = { viewModel.clearLogs() }) { Text("Clear") }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "dnstt VPN",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = activeProfileName?.let { "$it · ${routeSummary(settings)}" }
+                        ?: routeSummary(settings),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            PhasePill(snapshot.phase, snapshot.vpnActive)
         }
-        Text(
-            "Logs never include private keys, payloads, or credentials.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+
+        ConnectionHeroCard(
+            settings = settings,
+            snapshot = snapshot,
+            connected = connected,
+            onRequestStart = onRequestStart,
+            onStop = viewModel::stopTunnel,
+            onReconnect = viewModel::restartTunnel
         )
-        if (snapshot.logs.isEmpty()) {
-            Text(
-                "No log entries yet.",
-                style = MaterialTheme.typography.bodySmall
+
+        if (!configured) {
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                ),
+                shape = RoundedCornerShape(18.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("Finish setup", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Add your tunnel domain, server public key, and at least one DNS resolver before connecting.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    FilledTonalButton(onClick = onOpenSettings) {
+                        Icon(Icons.Filled.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Open settings")
+                    }
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            MetricCard(
+                modifier = Modifier.weight(1f),
+                label = "Uptime",
+                value = if (connected) formatDuration(snapshot.uptimeMs) else "—"
             )
-        } else {
-            snapshot.logs.asReversed().forEach { entry ->
-                Text(
-                    "${entry.time} [${entry.level}] ${entry.message}",
-                    style = MaterialTheme.typography.bodySmall,
-                    fontFamily = FontFamily.Monospace
-                )
-            }
+            MetricCard(
+                modifier = Modifier.weight(1f),
+                label = "Connections",
+                value = if (connected) snapshot.activeConnections.toString() else "0"
+            )
+            MetricCard(
+                modifier = Modifier.weight(1f),
+                label = "DNS avg",
+                value = if (connected) formatRtt(snapshot.avgRttMs) else "—"
+            )
+        }
+
+        SectionCard(title = "Connection") {
+            InfoRow("Tunnel domain", settings.domain.ifBlank { "Not set" })
+            InfoRow("Routing", routeSummary(settings))
+            InfoRow("LAN bypass", if (settings.bypassLan) "On" else "Off")
+            InfoRow("DNS resolvers", "${com.example.dnstt.data.SettingsStore.splitResolvers(settings.resolvers).size} configured")
+            InfoRow(
+                "Upstream proxy",
+                if (settings.socksUsername.isNotBlank()) "SOCKS5 with authentication" else "SOCKS5"
+            )
+            HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
+            Text(
+                text = "dnstt-server must forward streams to a SOCKS5 proxy. TCP connections and DNS queries are carried through the encrypted tunnel; other UDP traffic is not forwarded.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }
 
 @Composable
-private fun SettingsScreen(settings: AppSettings, viewModel: DnsttViewModel) {
-    ScreenColumn {
-        Card {
-            val isSplit = settings.routeMode == "split"
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text("Routing & split tunneling", style = MaterialTheme.typography.titleMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = !isSplit,
-                        onClick = { viewModel.updateSettings { it.copy(routeMode = "full") } },
-                        label = { Text("Full route") }
-                    )
-                    FilterChip(
-                        selected = isSplit,
-                        onClick = { viewModel.updateSettings { it.copy(routeMode = "split") } },
-                        label = { Text("Split tunneling") }
-                    )
-                }
-                SwitchRow(
-                    label = "Bypass LAN / private subnets",
-                    checked = settings.bypassLan,
-                    onCheckedChange = { value ->
-                        viewModel.updateSettings { it.copy(bypassLan = value) }
-                    }
-                )
-                if (isSplit) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = settings.splitMode != "include",
-                            onClick = { viewModel.updateSettings { it.copy(splitMode = "exclude") } },
-                            label = { Text("Exclude listed") }
-                        )
-                        FilterChip(
-                            selected = settings.splitMode == "include",
-                            onClick = { viewModel.updateSettings { it.copy(splitMode = "include") } },
-                            label = { Text("Include only listed") }
-                        )
-                    }
-                    OutlinedTextField(
-                        value = settings.splitApps,
-                        onValueChange = { value ->
-                            viewModel.updateSettings { it.copy(splitApps = value) }
-                        },
-                        label = { Text("App package names") },
-                        supportingText = { Text("Comma or newline separated (e.g. com.example.app)") },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = settings.splitCidrs,
-                        onValueChange = { value ->
-                            viewModel.updateSettings { it.copy(splitCidrs = value) }
-                        },
-                        label = { Text("IP / CIDR ranges") },
-                        supportingText = { Text("Comma or newline separated (e.g. 192.168.0.0/16, 10.0.0.0/8)") },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-                Text(
-                    "Note: saved per profile. Current build runs in local TCP forwarder " +
-                        "(proxy) mode; routing/split-tunnel policies apply when full-device TUN mode is enabled.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-        Card {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text("Settings", style = MaterialTheme.typography.titleMedium)
-                NumberSetting(
-                    label = "Local listen port",
-                    value = settings.listenPort,
-                    min = 1024,
-                    max = 65535,
-                    onChange = { value ->
-                        viewModel.updateSettings { it.copy(listenPort = value) }
-                    }
-                )
-                NumberSetting(
-                    label = "Max outstanding DNS exchanges",
-                    value = settings.maxOutstanding,
-                    min = 1,
-                    max = 1024,
-                    onChange = { value ->
-                        viewModel.updateSettings { it.copy(maxOutstanding = value) }
-                    }
-                )
-                NumberSetting(
-                    label = "Fixed query interval (ms, 0 = off)",
-                    value = settings.queryIntervalMs,
-                    min = 0,
-                    max = 60000,
-                    onChange = { value ->
-                        viewModel.updateSettings { it.copy(queryIntervalMs = value) }
-                    }
-                )
-                SwitchRow(
-                    label = "Adaptive pacing (AIMD-style client-side delay)",
-                    checked = settings.adaptivePacing,
-                    onCheckedChange = { value ->
-                        viewModel.updateSettings { it.copy(adaptivePacing = value) }
-                    }
-                )
-                NumberSetting(
-                    label = "Query timeout (ms)",
-                    value = settings.queryTimeoutMs,
-                    min = 1000,
-                    max = 300000,
-                    onChange = { value ->
-                        viewModel.updateSettings { it.copy(queryTimeoutMs = value) }
-                    }
-                )
-                NumberSetting(
-                    label = "Connect timeout (ms)",
-                    value = settings.connectTimeoutMs,
-                    min = 1000,
-                    max = 300000,
-                    onChange = { value ->
-                        viewModel.updateSettings { it.copy(connectTimeoutMs = value) }
-                    }
-                )
-                SwitchRow(
-                    label = "Auto-retry failed connections every 5 s",
-                    checked = settings.autoReconnect,
-                    onCheckedChange = { value ->
-                        viewModel.updateSettings { it.copy(autoReconnect = value) }
-                    }
-                )
-                Text(
-                    "Pacing, timeouts, concurrency, listen port, and auto-retry " +
-                        "apply on the next Connect or Reconnect. Compression is not " +
-                        "supported by the wire protocol and remains disabled.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun NumberSetting(
-    label: String,
-    value: Int,
-    min: Int,
-    max: Int,
-    onChange: (Int) -> Unit
+private fun ConnectionHeroCard(
+    settings: AppSettings,
+    snapshot: TunnelSnapshot,
+    connected: Boolean,
+    onRequestStart: () -> Unit,
+    onStop: () -> Unit,
+    onReconnect: () -> Unit
 ) {
-    var text by remember(value) { mutableStateOf(value.toString()) }
-    OutlinedTextField(
-        value = text,
-        onValueChange = { updated ->
-            text = updated.filter { it.isDigit() }.take(7)
-            val parsed = text.toIntOrNull()
-            if (parsed != null && parsed in min..max) {
-                onChange(parsed)
-            }
-        },
-        label = { Text(label) },
-        supportingText = { Text("$min - $max") },
-        singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+    val phase = snapshot.phase
+    val container = when {
+        connected -> MaterialTheme.colorScheme.primaryContainer
+        phase == "error" -> MaterialTheme.colorScheme.errorContainer
+        phase == "connecting" -> MaterialTheme.colorScheme.secondaryContainer
+        else -> MaterialTheme.colorScheme.surfaceVariant
+    }
+    val content = when {
+        connected -> MaterialTheme.colorScheme.onPrimaryContainer
+        phase == "error" -> MaterialTheme.colorScheme.onErrorContainer
+        phase == "connecting" -> MaterialTheme.colorScheme.onSecondaryContainer
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val icon = when {
+        connected -> Icons.Filled.Lock
+        phase == "error" -> Icons.Filled.Warning
+        phase == "connecting" -> Icons.Filled.Refresh
+        else -> Icons.Filled.PlayArrow
+    }
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = container, contentColor = content),
+        shape = RoundedCornerShape(24.dp),
         modifier = Modifier.fillMaxWidth()
-    )
-}
-
-@Composable
-private fun SwitchRow(
-    label: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(label, modifier = Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(22.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(68.dp)
+                    .background(
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f),
+                        shape = CircleShape
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                if (phase == "connecting") {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(30.dp),
+                        strokeWidth = 3.dp,
+                        color = content
+                    )
+                } else {
+                    Icon(icon, contentDescription = null, modifier = Modifier.size(34.dp))
+                }
+            }
+            Text(
+                text = phaseLabel(phase),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                text = when {
+                    connected -> "Traffic is protected through ${snapshot.domain.ifBlank { settings.domain.ifBlank { "the tunnel" } }}"
+                    phase == "connecting" -> "Negotiating dnstt session. The VPN interface starts after the handshake."
+                    phase == "error" -> "The VPN could not start."
+                    else -> "Connect to establish the tunnel and start the VPN interface."
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                textAlign = TextAlign.Center,
+                color = content.copy(alpha = 0.86f)
+            )
+            if (snapshot.error.isNotBlank() && phase == "error") {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f),
+                    contentColor = content
+                ) {
+                    Text(
+                        text = snapshot.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            when {
+                connected -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onStop,
+                            modifier = Modifier.weight(1f).height(50.dp)
+                        ) {
+                            Text("Disconnect")
+                        }
+                        FilledTonalButton(
+                            onClick = onReconnect,
+                            modifier = Modifier.weight(1f).height(50.dp)
+                        ) {
+                            Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Reconnect")
+                        }
+                    }
+                }
+                phase == "connecting" -> {
+                    OutlinedButton(
+                        onClick = onStop,
+                        modifier = Modifier.fillMaxWidth().height(50.dp)
+                    ) {
+                        Text("Cancel")
+                    }
+                }
+                phase == "error" -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onStop,
+                            modifier = Modifier.weight(1f).height(50.dp)
+                        ) {
+                            Text("Stop")
+                        }
+                        Button(
+                            onClick = onRequestStart,
+                            modifier = Modifier.weight(1f).height(50.dp)
+                        ) {
+                            Text("Try again")
+                        }
+                    }
+                }
+                else -> {
+                    Button(
+                        onClick = onRequestStart,
+                        modifier = Modifier.fillMaxWidth().height(52.dp)
+                    ) {
+                        Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Connect")
+                    }
+                }
+            }
+        }
     }
 }
 
 @Composable
-private fun InfoRow(label: String, value: String) {
-    Row(modifier = Modifier.fillMaxWidth()) {
+fun PhasePill(phase: String, vpnActive: Boolean) {
+    val (label, color, contentColor) = when {
+        phase == "connected" && vpnActive -> Triple(
+            "Connected",
+            MaterialTheme.colorScheme.primary,
+            MaterialTheme.colorScheme.onPrimary
+        )
+        phase == "connecting" -> Triple(
+            "Connecting",
+            MaterialTheme.colorScheme.secondaryContainer,
+            MaterialTheme.colorScheme.onSecondaryContainer
+        )
+        phase == "error" -> Triple(
+            "Error",
+            MaterialTheme.colorScheme.errorContainer,
+            MaterialTheme.colorScheme.onErrorContainer
+        )
+        else -> Triple(
+            "Off",
+            MaterialTheme.colorScheme.surfaceVariant,
+            MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+    Surface(shape = RoundedCornerShape(50), color = color, contentColor = contentColor) {
         Text(
-            label,
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+        )
+    }
+}
+
+@Composable
+fun MetricCard(modifier: Modifier = Modifier, label: String, value: String) {
+    Card(
+        modifier = modifier,
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+fun SectionCard(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(Modifier.height(8.dp))
+            content()
+        }
+    }
+}
+
+@Composable
+fun InfoRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Text(
+            text = label,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(1f)
+            modifier = Modifier.weight(0.42f)
         )
         Text(
-            value,
+            text = value,
             style = MaterialTheme.typography.bodyMedium,
             textAlign = TextAlign.End,
-            modifier = Modifier.weight(1.4f)
+            modifier = Modifier.weight(0.58f)
         )
     }
 }
 
-private fun formatMs(value: Double): String =
-    String.format(Locale.US, "%.1f ms", value)
+fun phaseLabel(phase: String): String = when (phase) {
+    "connected" -> "Connected"
+    "connecting" -> "Connecting"
+    "error" -> "Connection error"
+    "stopped" -> "Disconnected"
+    else -> phase.replaceFirstChar { it.uppercase() }
+}
 
-private fun formatDuration(ms: Long): String {
-    if (ms <= 0) return "0 s"
-    val totalSeconds = ms / 1000
-    val hours = totalSeconds / 3600
-    val minutes = (totalSeconds % 3600) / 60
-    val seconds = totalSeconds % 60
+fun routeSummary(settings: AppSettings): String = when {
+    settings.routeMode == "split" -> "Split tunnel (${settings.splitMode})"
+    settings.bypassLan -> "All traffic · LAN bypassed"
+    else -> "All traffic"
+}
+
+fun formatDuration(ms: Long): String {
+    val total = (ms / 1000).coerceAtLeast(0)
+    val hours = total / 3600
+    val minutes = (total % 3600) / 60
+    val seconds = total % 60
     return if (hours > 0) {
-        String.format(Locale.US, "%dh %02dm %02ds", hours, minutes, seconds)
+        String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
     } else {
-        String.format(Locale.US, "%dm %02ds", minutes, seconds)
+        String.format(Locale.US, "%02d:%02d", minutes, seconds)
     }
 }
+
+fun formatBytes(bytes: Long): String {
+    val value = bytes.coerceAtLeast(0).toDouble()
+    return when {
+        value >= 1024 * 1024 * 1024 -> String.format(Locale.US, "%.2f GB", value / (1024 * 1024 * 1024))
+        value >= 1024 * 1024 -> String.format(Locale.US, "%.1f MB", value / (1024 * 1024))
+        value >= 1024 -> String.format(Locale.US, "%.1f KB", value / 1024)
+        else -> "${bytes.coerceAtLeast(0)} B"
+    }
+}
+
+fun formatRtt(ms: Double): String =
+    if (ms <= 0.0) "—" else String.format(Locale.US, "%.0f ms", ms)

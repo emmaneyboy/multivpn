@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -21,6 +22,8 @@ import (
 	"example.com/dnstt-go/internal/client"
 	"example.com/dnstt-go/internal/dns"
 	"example.com/dnstt-go/internal/protocol"
+	"example.com/dnstt-go/internal/socks5"
+	"example.com/dnstt-go/internal/vpn"
 )
 
 // Options configures a Handle. It is retained from the original scaffold and
@@ -60,6 +63,7 @@ type Handle struct {
 	closed     bool
 	starting   bool
 	cancelDial context.CancelFunc
+	stopMu     sync.Mutex
 
 	session     protocol.Session
 	connectedAt time.Time
@@ -69,6 +73,9 @@ type Handle struct {
 	streams   map[int64]net.Conn
 	nextID    atomic.Int64
 	local     *localListener
+
+	vpnEngine *vpn.Engine
+	vpnAuth   socks5.Credentials
 
 	logs *logRing
 }
@@ -216,6 +223,93 @@ func (h *Handle) SetConnectTimeoutMs(ms int) error {
 	return nil
 }
 
+// SetVpnSocks5Auth configures optional RFC 1929 username/password credentials
+// used by the full-device VPN data plane when opening SOCKS5 CONNECT streams
+// to the dnstt-server's upstream SOCKS5 proxy. Both fields must be empty (no
+// authentication) or both non-empty. Credentials are never logged.
+func (h *Handle) SetVpnSocks5Auth(username, password string) error {
+	if h == nil {
+		return errors.New("handle is nil")
+	}
+	creds := socks5.Credentials{Username: username, Password: password}
+	if err := creds.Validate(); err != nil {
+		return err
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed {
+		return errors.New("handle is closed")
+	}
+	if h.vpnEngine != nil {
+		return errors.New("cannot change VPN proxy credentials while the data plane is active")
+	}
+	h.vpnAuth = creds
+	if creds.Enabled() {
+		h.log("info", "VPN SOCKS5 proxy credentials configured")
+	}
+	return nil
+}
+
+// StartTun attaches an Android VpnService TUN file descriptor to the connected
+// tunnel and starts full-device packet forwarding. The descriptor must be a
+// detached file descriptor owned by the caller; on return (success or error)
+// the Handle owns and closes it. mtu == 0 selects the default 1280. The upstream
+// dnstt-server must forward streams to a SOCKS5 proxy; TCP and DNS are carried
+// through the tunnel.
+func (h *Handle) StartTun(fd int, mtu int) error {
+	if h == nil {
+		return errors.New("handle is nil")
+	}
+	if fd < 0 {
+		return errors.New("invalid TUN file descriptor")
+	}
+	file := os.NewFile(uintptr(fd), "dnstt-tun")
+	if file == nil {
+		return errors.New("unable to wrap TUN file descriptor")
+	}
+	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		_ = file.Close()
+		return errors.New("handle is closed")
+	}
+	if h.state != "connected" || h.session == nil || h.client == nil {
+		h.mu.Unlock()
+		_ = file.Close()
+		return errors.New("tunnel is not connected")
+	}
+	if h.vpnEngine != nil {
+		h.mu.Unlock()
+		_ = file.Close()
+		return errors.New("VPN data plane is already running")
+	}
+	if mtu == 0 {
+		mtu = 1280
+	}
+	eng, err := vpn.New(vpn.Config{
+		TUN:            file,
+		MTU:            mtu,
+		Session:        h.session,
+		DNSExchange:    h.client.ExchangeDNS,
+		Socks5Username: h.vpnAuth.Username,
+		Socks5Password: h.vpnAuth.Password,
+		Logger:         h.logf,
+	})
+	if err != nil {
+		h.mu.Unlock()
+		_ = file.Close()
+		return err
+	}
+	h.vpnEngine = eng
+	// Start under h.mu so Stop cannot detach and stop the engine before its
+	// reader and timer goroutines have been launched.
+	eng.Start()
+	h.mu.Unlock()
+
+	h.log("info", "VPN data plane started (MTU %d)", mtu)
+	return nil
+}
+
 // SetAuth configures optional stream-level client authentication run inside the
 // encrypted dnstt tunnel. Supported modes are "", "none", "auto", "password",
 // "token", "pubkey", and "socks5". It must be called while stopped. Credentials
@@ -271,10 +365,13 @@ func (h *Handle) Start() error {
 		h.mu.Unlock()
 		return errors.New("tunnel is already active or connecting")
 	}
-	if h.options.PublicKey == "" {
+	publicKey := h.options.PublicKey
+	if publicKey == "" {
 		h.mu.Unlock()
 		return errors.New("server public key is required")
 	}
+	c := h.client
+	domain := h.options.Domain
 	timeout := 30 * time.Second
 	if h.options.ConnectTimeoutMs > 0 {
 		timeout = time.Duration(h.options.ConnectTimeoutMs) * time.Millisecond
@@ -286,16 +383,19 @@ func (h *Handle) Start() error {
 	h.lastError = ""
 	h.mu.Unlock()
 
-	h.log("info", "connecting to tunnel domain %s", h.options.Domain)
-	sess, err := h.client.ConnectSession(ctx, h.options.PublicKey)
-	cancel()
+	h.log("info", "connecting to tunnel domain %s", domain)
+	sess, err := c.ConnectSession(ctx, publicKey)
 
 	h.mu.Lock()
+	ctxErr := ctx.Err()
+	cancel()
+	stopped := errors.Is(ctxErr, context.Canceled)
 	h.starting = false
 	h.cancelDial = nil
 	if err != nil {
-		if h.closed {
+		if h.closed || stopped {
 			h.state = "stopped"
+			h.lastError = ""
 		} else {
 			h.state = "error"
 			h.lastError = err.Error()
@@ -304,10 +404,13 @@ func (h *Handle) Start() error {
 		h.log("error", "connect failed: %v", sanitizeErr(err))
 		return err
 	}
-	if h.closed {
+	if h.closed || stopped {
 		h.mu.Unlock()
 		_ = sess.Close()
-		return errors.New("handle is closed")
+		if h.closed {
+			return errors.New("handle is closed")
+		}
+		return errors.New("tunnel stopped")
 	}
 	old := h.session
 	h.session = sess
@@ -326,57 +429,78 @@ func (h *Handle) Stop() error {
 	if h == nil {
 		return nil
 	}
+	h.stopMu.Lock()
+	defer h.stopMu.Unlock()
+	return h.stopLocked()
+}
+
+func (h *Handle) stopLocked() error {
 	h.mu.Lock()
 	if h.cancelDial != nil {
 		h.cancelDial()
+		h.cancelDial = nil
 	}
 	sess := h.session
 	h.session = nil
 	local := h.local
 	h.local = nil
+	eng := h.vpnEngine
+	h.vpnEngine = nil
 	wasActive := h.state == "connected" || h.state == "connecting"
-	if !h.closed {
-		h.state = "stopped"
-	}
+	h.state = "stopped"
 	h.stoppedAt = time.Now()
 	h.lastError = ""
 	h.mu.Unlock()
 
-	if local != nil {
-		local.Close()
+	// Close the session before waiting on the data plane: smux stream Close
+	// can otherwise block on the session's write path for up to its 30-second
+	// control-frame timeout while the engine keeps its TUN reader alive.
+	if eng != nil {
+		eng.BeginStop()
 	}
-	h.closeAllStreams()
 	var err error
 	if sess != nil {
 		err = sess.Close()
 	}
+	if eng != nil {
+		eng.Stop()
+	}
+	if local != nil {
+		local.Close()
+	}
+	h.closeAllStreams()
 	if wasActive {
 		h.log("info", "tunnel stopped")
 	}
 	return err
 }
 
-// Close stops the tunnel and permanently closes the Handle.
+// Close stops the tunnel and permanently closes the Handle. It is safe to call
+// concurrently with Stop and other Close calls; all of them are serialized.
 func (h *Handle) Close() error {
 	if h == nil {
 		return nil
 	}
+	h.stopMu.Lock()
+	defer h.stopMu.Unlock()
 	h.mu.Lock()
-	already := h.closed
-	h.closed = true
-	h.mu.Unlock()
-	if already {
+	if h.closed {
+		h.mu.Unlock()
 		return nil
 	}
-	_ = h.Stop()
+	h.closed = true
+	h.mu.Unlock()
+	err := h.stopLocked()
 	h.mu.Lock()
 	c := h.client
 	h.client = nil
 	h.mu.Unlock()
 	if c != nil {
-		return c.Close()
+		if cerr := c.Close(); err == nil {
+			err = cerr
+		}
 	}
-	return nil
+	return err
 }
 
 // State returns a JSON object with the current state and error message.
@@ -389,11 +513,13 @@ func (h *Handle) State() string {
 		Error       string `json:"error"`
 		Config      bool   `json:"configured"`
 		ConnectedAt string `json:"connectedAt"`
+		VPNActive   bool   `json:"vpnActive"`
 	}{
-		State:  h.state,
-		Domain: h.options.Domain,
-		Error:  h.lastError,
-		Config: h.client != nil,
+		State:     h.state,
+		Domain:    h.options.Domain,
+		Error:     h.lastError,
+		Config:    h.client != nil,
+		VPNActive: h.vpnEngine != nil,
 	}
 	if !h.connectedAt.IsZero() && h.state == "connected" {
 		v.ConnectedAt = h.connectedAt.Format(time.RFC3339)
@@ -410,6 +536,7 @@ func (h *Handle) StatsJSON() string {
 	state := h.state
 	connectedAt := h.connectedAt
 	opts := h.options
+	eng := h.vpnEngine
 	h.mu.RUnlock()
 
 	type resolverStat struct {
@@ -443,6 +570,8 @@ func (h *Handle) StatsJSON() string {
 		MaxInFlight       int64          `json:"maxInFlight"`
 		ActiveStreams     int            `json:"activeStreams"`
 		ActiveLocalConns  int            `json:"activeLocalConns"`
+		ActiveConnections int            `json:"activeConnections"`
+		VPNActive         bool           `json:"vpnActive"`
 		Resolvers         []resolverStat `json:"resolvers"`
 	}
 	v := statsView{
@@ -476,6 +605,12 @@ func (h *Handle) StatsJSON() string {
 		v.ActiveLocalConns = h.local.Active()
 	}
 	h.mu.RUnlock()
+	if eng != nil {
+		v.VPNActive = true
+		v.ActiveConnections = eng.ActiveConns()
+	} else {
+		v.ActiveConnections = v.ActiveLocalConns
+	}
 	if c != nil {
 		now := time.Now()
 		for address, hs := range c.ResolverHealth() {

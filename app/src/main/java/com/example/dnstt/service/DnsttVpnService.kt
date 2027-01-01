@@ -15,133 +15,337 @@ import com.example.dnstt.MainActivity
 import com.example.dnstt.R
 import com.example.dnstt.data.AppSettings
 import com.example.dnstt.data.SettingsStore
+import com.example.dnstt.tunnel.TunOpener
 import com.example.dnstt.tunnel.TunnelManager
+import com.example.dnstt.tunnel.TunnelSnapshot
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
+import java.net.InetAddress
 
 /**
- * Android-owned foreground [VpnService] host for the Go dnstt tunnel engine.
+ * Android-owned foreground [VpnService] and TUN provider for the dnstt engine.
  *
- * When [AppSettings.routeMode] is "full" or "split", this service establishes a
- * TUN interface with the configured routes, LAN bypass, and per-app split
- * tunneling rules (always excluding this app so bootstrap DNS/DoH/DoT never
- * loops). Note: packet forwarding from the TUN fd requires a userspace TCP/IP
- * stack; the Go local TCP forwarder remains active alongside the TUN interface.
+ * The service starts foreground immediately, hands the dnstt handshake to
+ * [TunnelManager], and only calls [Builder.establish] after the tunnel session
+ * is connected. The detached TUN descriptor is passed to the Go data plane,
+ * which carries TCP connections as SOCKS5 CONNECT streams through the tunnel
+ * and answers DNS queries via the configured recursive resolvers. The service
+ * always excludes its own package from the VPN so resolver bootstrap traffic
+ * cannot loop back into the TUN.
  */
-class DnsttVpnService : VpnService() {
-    private var vpnInterface: ParcelFileDescriptor? = null
+class DnsttVpnService : VpnService(), TunOpener {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var foregroundStarted = false
+    private var lastNotificationKey = ""
 
     override fun onCreate() {
         super.onCreate()
         TunnelManager.init(applicationContext)
         createNotificationChannel()
+        scope.launch {
+            TunnelManager.snapshot.collect { snapshot ->
+                updateNotification(snapshot)
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         TunnelManager.init(applicationContext)
         if (intent?.action == ACTION_STOP) {
-            closeVpnInterface()
-            TunnelManager.stop()
-            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            stopVpn()
             return START_NOT_STICKY
         }
 
         val settings = TunnelManager.store.settings.value
-        val modeLabel = when (settings.routeMode) {
-            "full" -> "Full route"
-            "split" -> "Split tunnel (${settings.splitMode})"
-            else -> "Proxy mode"
+        val snapshot = TunnelManager.snapshot.value
+        // A repeated start command while already connected (for example a
+        // duplicate start request) must not regress the notification to
+        // "connecting"; only an actual connection transition should do that.
+        val active = snapshot.phase == "connected" && snapshot.vpnActive
+        val initialPhase = if (active) "connected" else "connecting"
+        startForegroundWithNotification(
+            buildNotification(
+                phaseTitle(initialPhase, settings),
+                if (active) {
+                    notificationText("connected", snapshot, settings)
+                } else {
+                    "Starting dnstt tunnel"
+                }
+            )
+        )
+        TunnelManager.startSession(this)
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        TunnelManager.stop()
+        stopForegroundCompat()
+        super.onDestroy()
+    }
+
+    override fun onRevoke() {
+        TunnelManager.stop()
+        stopForegroundCompat()
+        stopSelf()
+        super.onRevoke()
+    }
+
+    private fun stopVpn() {
+        TunnelManager.stop()
+        stopForegroundCompat()
+        stopSelf()
+    }
+
+    /**
+     * Called on the main thread by [TunnelManager] only after the handshake
+     * succeeds. Returns a ParcelFileDescriptor whose descriptor is detached and
+     * handed to Go; on any late failure the Go handle closes the descriptor.
+     */
+    override fun establishTun(settings: AppSettings): ParcelFileDescriptor? {
+        val builder = Builder()
+            .setSession("dnstt VPN")
+            .setMtu(TunnelManager.VPN_MTU)
+            .setBlocking(false)
+            .addAddress(VIRTUAL_IPV4, 32)
+            .addAddress(VIRTUAL_IPV6, 128)
+            .addDnsServer(VIRTUAL_DNS_V4)
+            .addDnsServer(VIRTUAL_DNS_V6)
+
+        // VpnService.Builder forbids mixing allowed and disallowed app lists.
+        // In include mode the allowed list already excludes every other app
+        // (including this one); in every other mode explicitly disallow this
+        // package so resolver bootstrap traffic uses the underlying network.
+        val includeApps = if (settings.routeMode == "split" && settings.splitMode == "include") {
+            resolveIncludeApps(settings)
+        } else {
+            emptyList()
+        }
+        if (includeApps.isNotEmpty()) {
+            for (pkg in includeApps) {
+                builder.addAllowedApplication(pkg)
+            }
+        } else {
+            builder.addDisallowedApplication(packageName)
+            if (settings.routeMode == "split" && settings.splitMode != "include") {
+                for (pkg in resolveExcludeApps(settings)) {
+                    builder.addDisallowedApplication(pkg)
+                }
+            }
         }
 
-        val notification = buildNotification(modeLabel)
+        // Always route the virtual DNS servers into the TUN, even when split
+        // routing excludes private address space.
+        builder.addRoute(VIRTUAL_DNS_V4, 32)
+        builder.addRoute(VIRTUAL_DNS_V6, 128)
+
+        if (settings.routeMode == "split") {
+            val cidrs = SettingsStore.splitEntries(settings.splitCidrs)
+            if (cidrs.isNotEmpty()) {
+                for (raw in cidrs) {
+                    val (address, prefix) = parseCidr(raw)
+                        ?: throw IllegalArgumentException("Invalid split route CIDR: $raw")
+                    builder.addRoute(address, prefix)
+                }
+            } else {
+                addRoutes(builder, settings.bypassLan)
+            }
+        } else {
+            addRoutes(builder, settings.bypassLan)
+        }
+
+        return builder.establish()
+    }
+
+    private fun resolveIncludeApps(settings: AppSettings): List<String> {
+        val rawApps = SettingsStore.splitEntries(settings.splitApps)
+        if (rawApps.isEmpty()) return emptyList()
+        val installed = rawApps.filter { it != packageName && isPackageInstalled(it) }
+        if (installed.isEmpty()) {
+            throw IllegalArgumentException("None of the selected split-tunnel apps are installed")
+        }
+        return installed
+    }
+
+    private fun resolveExcludeApps(settings: AppSettings): List<String> =
+        SettingsStore.splitEntries(settings.splitApps)
+            .filter { it != packageName && isPackageInstalled(it) }
+
+    private fun isPackageInstalled(pkg: String): Boolean {
+        if (pkg.isBlank()) return false
+        return try {
+            packageManager.getPackageInfo(pkg, 0)
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun addRoutes(builder: Builder, bypassLan: Boolean) {
+        if (!bypassLan) {
+            builder.addRoute("0.0.0.0", 0)
+            builder.addRoute("::", 0)
+            return
+        }
+        for ((ip, prefix) in NON_LAN_IPV4_ROUTES) {
+            builder.addRoute(ip, prefix)
+        }
+        // Global unicast IPv6; link-local, ULA and multicast stay local.
+        builder.addRoute("2000::", 3)
+    }
+
+    private fun parseCidr(raw: String): Pair<String, Int>? {
+        val value = raw.trim()
+        val slash = value.indexOf('/')
+        if (slash <= 0 || slash != value.lastIndexOf('/')) return null
+        val address = value.substring(0, slash).trim()
+        val prefix = value.substring(slash + 1).trim().toIntOrNull() ?: return null
+        if (address.isEmpty()) return null
+        if (address.contains(':')) {
+            val validChars = address.all { ch ->
+                ch in '0'..'9' || ch == ':' || ch == '.' ||
+                    ch in 'a'..'f' || ch in 'A'..'F'
+            }
+            if (!validChars) return null
+            // A string containing ':' is parsed as an IPv6 literal and never
+            // triggers a DNS lookup on the main thread.
+            val parsed = runCatching { InetAddress.getByName(address) }.getOrNull() ?: return null
+            if (parsed.address.size != 16 || prefix !in 0..128) return null
+            return (parsed.hostAddress ?: return null) to prefix
+        }
+        // Parse dotted-quad IPv4 ourselves so this never triggers a DNS lookup
+        // on the main thread and normalizes any leading zeros.
+        val parts = address.split('.')
+        if (parts.size != 4) return null
+        val octets = IntArray(4)
+        for (i in parts.indices) {
+            val part = parts[i]
+            if (part.isEmpty() || part.length > 3) return null
+            if (!part.all { it in '0'..'9' }) return null
+            val n = part.toIntOrNull() ?: return null
+            if (n !in 0..255) return null
+            octets[i] = n
+        }
+        if (prefix !in 0..32) return null
+        return "${octets[0]}.${octets[1]}.${octets[2]}.${octets[3]}" to prefix
+    }
+
+    private fun startForegroundWithNotification(notification: Notification) {
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
         } else {
             0
         }
         ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, type)
+        foregroundStarted = true
+        lastNotificationKey = "${notification.extras.getCharSequence(Notification.EXTRA_TITLE)}|" +
+            "${notification.extras.getCharSequence(Notification.EXTRA_TEXT)}"
+    }
 
-        if (settings.routeMode == "full" || settings.routeMode == "split") {
-            establishVpnInterface(settings)
-        } else {
-            closeVpnInterface()
+    private fun updateNotification(snapshot: TunnelSnapshot) {
+        if (!foregroundStarted) return
+        val settings = TunnelManager.store.settings.value
+        val title = phaseTitle(snapshot.phase, settings)
+        val text = notificationText(snapshot.phase, snapshot, settings)
+        val key = "$title|$text"
+        if (key == lastNotificationKey) return
+        lastNotificationKey = key
+        val manager = getSystemService(NotificationManager::class.java)
+        runCatching { manager.notify(NOTIFICATION_ID, buildNotification(title, text)) }
+    }
+
+    private fun notificationText(
+        phase: String,
+        snapshot: TunnelSnapshot,
+        settings: AppSettings
+    ): String = when (phase) {
+        "connected" -> {
+            val mode = if (settings.routeMode == "split") "Split tunnel" else "Full-device VPN"
+            "$mode active${if (snapshot.domain.isNotBlank()) " · ${snapshot.domain}" else ""}"
         }
-
-        TunnelManager.startSession()
-        return START_STICKY
+        "connecting" -> "Establishing dnstt tunnel and VPN interface"
+        "error" -> snapshot.error.ifBlank { "Connection failed" }
+        else -> "Disconnected"
     }
 
-    override fun onDestroy() {
-        closeVpnInterface()
-        TunnelManager.stop()
-        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-        super.onDestroy()
+    private fun phaseTitle(phase: String, settings: AppSettings): String = when (phase) {
+        "connected" -> if (settings.routeMode == "split") "dnstt split tunnel" else "dnstt VPN connected"
+        "connecting" -> "dnstt VPN connecting"
+        "error" -> "dnstt VPN error"
+        else -> "dnstt VPN"
     }
 
-    override fun onRevoke() {
-        closeVpnInterface()
-        TunnelManager.stop()
-        stopSelf()
-        super.onRevoke()
+    private fun stopForegroundCompat() {
+        foregroundStarted = false
+        runCatching {
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        }
     }
 
-    private fun establishVpnInterface(settings: AppSettings) {
-        closeVpnInterface()
-        try {
-            val builder = Builder()
-                .setSession("dnstt tunnel")
-                .setMtu(1280)
-                .addAddress("10.89.0.2", 32)
-                .addDnsServer("1.1.1.1")
-
-            // Always exclude this app so bootstrap DNS/DoH/DoT never loops.
-            runCatching { builder.addDisallowedApplication(packageName) }
-
-            if (settings.routeMode == "full") {
-                if (settings.bypassLan) {
-                    addNonLanRoutes(builder)
-                } else {
-                    builder.addRoute("0.0.0.0", 0)
-                }
-            } else {
-                val apps = SettingsStore.splitEntries(settings.splitApps)
-                if (settings.splitMode == "include") {
-                    for (pkg in apps) {
-                        if (pkg != packageName) {
-                            runCatching { builder.addAllowedApplication(pkg) }
-                        }
-                    }
-                } else {
-                    for (pkg in apps) {
-                        runCatching { builder.addDisallowedApplication(pkg) }
-                    }
-                }
-
-                val cidrs = SettingsStore.splitEntries(settings.splitCidrs)
-                if (cidrs.isNotEmpty() && settings.splitMode == "include") {
-                    for (cidr in cidrs) {
-                        val parts = cidr.split('/')
-                        val ip = parts.getOrNull(0)?.trim()
-                        val prefix = parts.getOrNull(1)?.trim()?.toIntOrNull()
-                        if (!ip.isNullOrEmpty() && prefix != null && prefix in 0..32) {
-                            runCatching { builder.addRoute(ip, prefix) }
-                        }
-                    }
-                } else if (settings.bypassLan) {
-                    addNonLanRoutes(builder)
-                } else {
-                    builder.addRoute("0.0.0.0", 0)
-                }
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = getSystemService(NotificationManager::class.java)
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "VPN connection",
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "Shows when the dnstt VPN tunnel is active"
+                setShowBadge(false)
             }
-
-            vpnInterface = builder.establish()
-        } catch (_: Throwable) {
-            vpnInterface = null
+            nm.createNotificationChannel(channel)
         }
     }
 
-    private fun addNonLanRoutes(builder: Builder) {
-        // Public IPv4 space excluding RFC1918 / loopback / link-local ranges.
-        val routes = listOf(
+    private fun buildNotification(title: String, text: String): Notification {
+        val launch = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pending = PendingIntent.getActivity(
+            this,
+            0,
+            launch,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val stopIntent = Intent(this, DnsttVpnService::class.java).apply {
+            action = ACTION_STOP
+        }
+        val stopPending = PendingIntent.getService(
+            this,
+            1,
+            stopIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_tunnel)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setContentIntent(pending)
+            .addAction(0, "Disconnect", stopPending)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .build()
+    }
+
+    companion object {
+        const val ACTION_STOP = "com.example.dnstt.action.STOP"
+        private const val CHANNEL_ID = "dnstt_tunnel"
+        private const val NOTIFICATION_ID = 2001
+
+        private const val VIRTUAL_IPV4 = "10.89.0.2"
+        private const val VIRTUAL_DNS_V4 = "10.89.0.1"
+        private const val VIRTUAL_IPV6 = "fd00:2::2"
+        private const val VIRTUAL_DNS_V6 = "fd00:2::1"
+
+        // Public IPv4 space excluding RFC1918, loopback, link-local, and
+        // multicast ranges.
+        private val NON_LAN_IPV4_ROUTES = listOf(
             "1.0.0.0" to 8,
             "2.0.0.0" to 7,
             "4.0.0.0" to 6,
@@ -175,65 +379,5 @@ class DnsttVpnService : VpnService() {
             "200.0.0.0" to 5,
             "208.0.0.0" to 4
         )
-        for ((ip, prefix) in routes) {
-            runCatching { builder.addRoute(ip, prefix) }
-        }
-    }
-
-    private fun closeVpnInterface() {
-        runCatching { vpnInterface?.close() }
-        vpnInterface = null
-    }
-
-    private fun createNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val nm = getSystemService(NotificationManager::class.java)
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "dnstt tunnel",
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = "Keeps the dnstt tunnel running"
-                setShowBadge(false)
-            }
-            nm.createNotificationChannel(channel)
-        }
-    }
-
-    private fun buildNotification(modeLabel: String): Notification {
-        val launch = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val pending = PendingIntent.getActivity(
-            this,
-            0,
-            launch,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val stopIntent = Intent(this, DnsttVpnService::class.java).apply {
-            action = ACTION_STOP
-        }
-        val stopPending = PendingIntent.getService(
-            this,
-            1,
-            stopIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_stat_tunnel)
-            .setContentTitle("dnstt tunnel · $modeLabel")
-            .setContentText("Tunnel service is active")
-            .setContentIntent(pending)
-            .addAction(0, "Disconnect", stopPending)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-            .build()
-    }
-
-    companion object {
-        const val ACTION_STOP = "com.example.dnstt.action.STOP"
-        private const val CHANNEL_ID = "dnstt_tunnel"
-        private const val NOTIFICATION_ID = 2001
     }
 }
