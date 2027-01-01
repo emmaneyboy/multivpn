@@ -24,6 +24,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -65,43 +67,82 @@ fun DnsttTheme(content: @Composable () -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DnsttApp(viewModel: DnsttViewModel) {
+fun DnsttApp(
+    viewModel: DnsttViewModel,
+    onRequestStart: () -> Unit = { viewModel.startTunnel() }
+) {
     val settings by viewModel.settings.collectAsState()
     val profiles by viewModel.profiles.collectAsState()
     val activeProfileId by viewModel.activeProfileId.collectAsState()
     val snapshot by viewModel.snapshot.collectAsState()
     val message by viewModel.actionMessage.collectAsState()
     var selectedTab by rememberSaveable { mutableStateOf(0) }
-    val tabs = listOf("Dashboard", "Connection", "Profiles", "Server", "DNS", "Stats", "Logs", "Settings")
+    val activeProfile = profiles.firstOrNull { it.id == activeProfileId }
+    val modeLabel = when (settings.routeMode) {
+        "full" -> "Full route"
+        "split" -> "Split (${settings.splitMode})"
+        else -> "Proxy mode"
+    }
+    val navItems = listOf("Home", "Profiles", "Config", "Monitor")
 
-    Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        bottomBar = {
+            NavigationBar {
+                navItems.forEachIndexed { index, label ->
+                    NavigationBarItem(
+                        selected = selectedTab == index,
+                        onClick = { selectedTab = index },
+                        icon = { Text(label.take(1), style = MaterialTheme.typography.labelLarge) },
+                        label = { Text(label) }
+                    )
+                }
+            }
+        }
+    ) { innerPadding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .padding(horizontal = 16.dp, vertical = 8.dp)
+                .padding(horizontal = 16.dp, vertical = 10.dp)
         ) {
-            Text("dnstt-go", style = MaterialTheme.typography.headlineSmall)
-            Text(
-                "Android tunnel client · local TCP forwarder (proxy) mode",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("dnstt tunnel", style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        "${activeProfile?.name ?: "Custom config"} · $modeLabel",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Text(
+                    snapshot.phase.replaceFirstChar { it.uppercase() },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = when (snapshot.phase) {
+                        "connected" -> MaterialTheme.colorScheme.primary
+                        "error" -> MaterialTheme.colorScheme.error
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                )
+            }
+            Spacer(Modifier.height(10.dp))
             message?.let { msg ->
                 Card(
                     colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.errorContainer,
-                        contentColor = MaterialTheme.colorScheme.onErrorContainer
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
                     )
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(12.dp),
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(msg, modifier = Modifier.weight(1f))
+                        Text(msg, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                         TextButton(onClick = { viewModel.clearActionMessage() }) {
                             Text("Dismiss")
                         }
@@ -109,26 +150,12 @@ fun DnsttApp(viewModel: DnsttViewModel) {
                 }
                 Spacer(Modifier.height(8.dp))
             }
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                itemsIndexed(tabs) { index, title ->
-                    FilterChip(
-                        selected = selectedTab == index,
-                        onClick = { selectedTab = index },
-                        label = { Text(title) }
-                    )
-                }
-            }
-            Spacer(Modifier.height(8.dp))
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 when (selectedTab) {
-                    0 -> DashboardScreen(snapshot, settings, viewModel)
-                    1 -> ConnectionScreen(snapshot, viewModel)
-                    2 -> ProfilesScreen(profiles, activeProfileId, viewModel)
-                    3 -> ServerScreen(settings, viewModel)
-                    4 -> ResolverScreen(settings, snapshot, viewModel)
-                    5 -> StatsScreen(snapshot)
-                    6 -> LogsScreen(snapshot, viewModel)
-                    else -> SettingsScreen(settings, viewModel)
+                    0 -> DashboardScreen(snapshot, settings, viewModel, onRequestStart)
+                    1 -> ProfilesScreen(profiles, activeProfileId, viewModel)
+                    2 -> ConfigScreen(settings, snapshot, viewModel)
+                    else -> MonitorScreen(snapshot, viewModel)
                 }
             }
         }
@@ -179,27 +206,33 @@ private fun PhaseCard(snapshot: TunnelSnapshot) {
 }
 
 @Composable
-private fun ControlButtons(snapshot: TunnelSnapshot, viewModel: DnsttViewModel) {
+private fun ControlButtons(
+    snapshot: TunnelSnapshot,
+    viewModel: DnsttViewModel,
+    onRequestStart: () -> Unit = { viewModel.startTunnel() }
+) {
     val active = snapshot.phase == "connected" || snapshot.phase == "connecting"
     Button(
-        onClick = { viewModel.startTunnel() },
+        onClick = onRequestStart,
         enabled = !active,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Text(if (snapshot.phase == "connecting") "Connecting..." else "Start tunnel")
+        Text(if (snapshot.phase == "connecting") "Connecting..." else "Connect")
     }
-    OutlinedButton(
-        onClick = { viewModel.restartTunnel() },
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Text("Reconnect")
-    }
-    OutlinedButton(
-        onClick = { viewModel.stopTunnel() },
-        enabled = snapshot.phase != "stopped",
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Text("Stop tunnel")
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        OutlinedButton(
+            onClick = { viewModel.restartTunnel() },
+            modifier = Modifier.weight(1f)
+        ) {
+            Text("Reconnect")
+        }
+        OutlinedButton(
+            onClick = { viewModel.stopTunnel() },
+            enabled = snapshot.phase != "stopped",
+            modifier = Modifier.weight(1f)
+        ) {
+            Text("Disconnect")
+        }
     }
 }
 
@@ -207,16 +240,24 @@ private fun ControlButtons(snapshot: TunnelSnapshot, viewModel: DnsttViewModel) 
 private fun DashboardScreen(
     snapshot: TunnelSnapshot,
     settings: AppSettings,
-    viewModel: DnsttViewModel
+    viewModel: DnsttViewModel,
+    onRequestStart: () -> Unit
 ) {
+    val modeSummary = when (settings.routeMode) {
+        "full" -> if (settings.bypassLan) "Full route (LAN bypassed)" else "Full route (all traffic)"
+        "split" -> "Split tunnel (${settings.splitMode})"
+        else -> "Local TCP proxy mode"
+    }
     ScreenColumn {
         PhaseCard(snapshot)
+        ControlButtons(snapshot, viewModel, onRequestStart)
         Card {
             Column(
                 modifier = Modifier.fillMaxWidth().padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text("Tunnel", style = MaterialTheme.typography.titleMedium)
+                Text("Session summary", style = MaterialTheme.typography.titleMedium)
+                InfoRow("Route mode", modeSummary)
                 InfoRow(
                     "Domain",
                     snapshot.domain.ifBlank {
@@ -224,32 +265,87 @@ private fun DashboardScreen(
                     }
                 )
                 InfoRow(
-                    "Local forwarder",
+                    "Local listener",
                     snapshot.listenAddress.ifBlank { "stopped" }
                 )
                 InfoRow("Uptime", formatDuration(snapshot.uptimeMs))
-                InfoRow("Active local connections", snapshot.activeLocalConns.toString())
+                InfoRow("Active connections", snapshot.activeLocalConns.toString())
+                InfoRow("Active streams", snapshot.activeStreams.toString())
                 InfoRow(
                     "DNS exchanges",
-                    "${snapshot.responsesReceived} responses / ${snapshot.queriesAttempted} attempted"
+                    "${snapshot.responsesReceived} / ${snapshot.queriesAttempted}"
                 )
                 InfoRow("Average DNS RTT", formatMs(snapshot.avgRttMs))
-                InfoRow("Max in flight", snapshot.maxInFlight.toString())
             }
         }
-        ControlButtons(snapshot, viewModel)
         Card {
             Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                Text("Proxy mode (not full-device VPN)", style = MaterialTheme.typography.titleSmall)
+                Text("Mode & forwarding note", style = MaterialTheme.typography.titleSmall)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "This build forwards TCP connections made to 127.0.0.1:<listen port> " +
-                        "through the dnstt tunnel to the server's configured upstream TCP " +
-                        "service. It does not intercept all device IP traffic yet. Configure " +
-                        "the server and a private key on the Server tab, choose resolvers on " +
-                        "the DNS tab, then press Start.",
-                    style = MaterialTheme.typography.bodySmall
+                    "Full route and split-tunnel modes establish an Android VpnService TUN " +
+                        "interface with your configured routes and per-app rules (always excluding " +
+                        "this app to prevent DNS loops). The local TCP forwarder on " +
+                        "127.0.0.1:${settings.listenPort} remains active alongside it.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConfigScreen(
+    settings: AppSettings,
+    snapshot: TunnelSnapshot,
+    viewModel: DnsttViewModel
+) {
+    var subTab by rememberSaveable { mutableStateOf(0) }
+    val subTabs = listOf("Server", "DNS", "Routing & Engine")
+    Column(modifier = Modifier.fillMaxSize()) {
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            itemsIndexed(subTabs) { idx, label ->
+                FilterChip(
+                    selected = subTab == idx,
+                    onClick = { subTab = idx },
+                    label = { Text(label) }
+                )
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            when (subTab) {
+                0 -> ServerScreen(settings, viewModel)
+                1 -> ResolverScreen(settings, snapshot, viewModel)
+                else -> SettingsScreen(settings, viewModel)
+            }
+        }
+    }
+}
+
+@Composable
+private fun MonitorScreen(
+    snapshot: TunnelSnapshot,
+    viewModel: DnsttViewModel
+) {
+    var subTab by rememberSaveable { mutableStateOf(0) }
+    val subTabs = listOf("Stats", "Logs")
+    Column(modifier = Modifier.fillMaxSize()) {
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            itemsIndexed(subTabs) { idx, label ->
+                FilterChip(
+                    selected = subTab == idx,
+                    onClick = { subTab = idx },
+                    label = { Text(label) }
+                )
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            when (subTab) {
+                0 -> StatsScreen(snapshot)
+                else -> LogsScreen(snapshot, viewModel)
             }
         }
     }

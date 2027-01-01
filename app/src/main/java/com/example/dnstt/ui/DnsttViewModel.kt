@@ -69,7 +69,23 @@ class DnsttViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun reportMessage(message: String) {
+        _actionMessage.value = message
+    }
+
     fun startTunnel() {
+        val current = settings.value
+        if (current.domain.isBlank() || current.publicKey.isBlank() ||
+            current.resolvers.isBlank()
+        ) {
+            _actionMessage.value =
+                "Enter a tunnel domain, server public key, and at least one DNS resolver first."
+            return
+        }
+        startTunnelService()
+    }
+
+    fun startTunnelService() {
         val current = settings.value
         if (current.domain.isBlank() || current.publicKey.isBlank() ||
             current.resolvers.isBlank()
